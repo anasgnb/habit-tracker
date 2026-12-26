@@ -114,21 +114,20 @@ try {
   state = raw ? JSON.parse(raw) : seedState();
   if (!state || state.version !== 1 || !Array.isArray(state.habits)) state = seedState();
 } catch(e){ state = seedState(); }
-/* One-time: an install still holding only the five seed prayers gets ans's
-   full default list, keeping the existing prayer entries (and their
-   completions) untouched. Installs that already have his list, or any
-   other tasks, are left exactly as they are. */
+/* One-time: put ans's full default list in place, adding only the entries
+   that are missing (matched by title + slot) and keeping every existing
+   entry and its completions untouched. Runs once, flagged in state, so
+   later deletions by ans are respected. */
 (function applyDefaultList(){
-  const prayerTitles = DEFAULT_LIST.filter(x=>x[4]==='prayer').map(x=>x[0]);
-  if (state.habits.length !== prayerTitles.length) return;
-  if (!state.habits.every(h=>prayerTitles.includes(h.title))) return;
+  if (state.defaultListApplied) return;
   const t = today();
   DEFAULT_LIST.forEach(([title,ic,color,slot,kind],i)=>{
-    const existing = kind==='prayer' ? state.habits.find(h=>h.title===title) : null;
-    if (existing){ existing.sortOrder = i*10; return; }
+    const existing = state.habits.find(h=>h.title===title && h.slot===slot);
+    if (existing){ if (kind==='prayer') existing.sortOrder = i*10; return; }
     state.habits.push({id:uid()+i, title, icon:ic, color, slot, kind,
       targetMinutes:null, subjectId:null, daysMask:127, sortOrder:i*10, createdDate:t});
   });
+  state.defaultListApplied = true;
 })();
 const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch(e){} };
 save();
