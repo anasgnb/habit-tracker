@@ -79,19 +79,29 @@ const uid = () => Math.random().toString(36).slice(2,10) + Date.now().toString(3
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 /* ---------- state ---------- */
+/* ans's own default list, exactly as he set it (2026-12-26 screenshots). */
+const DEFAULT_LIST = [
+  ['صلاة الفجر','sunrise','#0e7a5f','fajr','prayer'],
+  ['اذكار الصباح','heart','#e8930c','fajr','task'],
+  ['نقري الاولاد','book','#0e7a5f','fajr','task'],
+  ['دواء لشعري','droplets','#0284c7','fajr','task'],
+  ['درس اصبهاني','book-open','#0e7a5f','fajr','task'],
+  ['فيديو او اثنين vibe coding','code','#dc2626','fajr','task'],
+  ['صلاة الظهر','sun','#e8930c','dhuhr','prayer'],
+  ['اذكار المساء','heart','#e8930c','dhuhr','task'],
+  ['صلاة العصر','cloud-sun','#0284c7','asr','prayer'],
+  ['دواء لشعري','droplets','#0284c7','asr','task'],
+  ['صلاة المغرب','sunset','#ea580c','maghrib','prayer'],
+  ['مراجعة حزب','book-open','#0e7a5f','maghrib','task'],
+  ['صلاة العشاء','moon','#4f46e5','isha','prayer'],
+  ['التكرار','users','#7c3aed','isha','task']
+];
 function seedState(){
   const t = today();
-  const prayers = [
-    ['صلاة الفجر','sunrise','#0e7a5f','fajr'],
-    ['صلاة الظهر','sun','#e8930c','dhuhr'],
-    ['صلاة العصر','cloud-sun','#0284c7','asr'],
-    ['صلاة المغرب','sunset','#ea580c','maghrib'],
-    ['صلاة العشاء','moon','#4f46e5','isha']
-  ];
   return {
     version:1, theme:'dark', flameStart:t,
-    habits: prayers.map(([title,ic,color,slot],i)=>({
-      id:uid()+i, title, icon:ic, color, slot, kind:'prayer',
+    habits: DEFAULT_LIST.map(([title,ic,color,slot,kind],i)=>({
+      id:uid()+i, title, icon:ic, color, slot, kind,
       targetMinutes:null, subjectId:null, daysMask:127, sortOrder:i*10, createdDate:t
     })),
     dayTasks:[], removed:{}, completions:{}, progress:{},
@@ -104,6 +114,22 @@ try {
   state = raw ? JSON.parse(raw) : seedState();
   if (!state || state.version !== 1 || !Array.isArray(state.habits)) state = seedState();
 } catch(e){ state = seedState(); }
+/* One-time: an install still holding only the five seed prayers gets ans's
+   full default list, keeping the existing prayer entries (and their
+   completions) untouched. Installs that already have his list, or any
+   other tasks, are left exactly as they are. */
+(function applyDefaultList(){
+  const prayerTitles = DEFAULT_LIST.filter(x=>x[4]==='prayer').map(x=>x[0]);
+  if (state.habits.length !== prayerTitles.length) return;
+  if (!state.habits.every(h=>prayerTitles.includes(h.title))) return;
+  const t = today();
+  DEFAULT_LIST.forEach(([title,ic,color,slot,kind],i)=>{
+    const existing = kind==='prayer' ? state.habits.find(h=>h.title===title) : null;
+    if (existing){ existing.sortOrder = i*10; return; }
+    state.habits.push({id:uid()+i, title, icon:ic, color, slot, kind,
+      targetMinutes:null, subjectId:null, daysMask:127, sortOrder:i*10, createdDate:t});
+  });
+})();
 const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch(e){} };
 save();
 
