@@ -1,0 +1,985 @@
+'use strict';
+/* Habit Tracker — standalone PWA. Data lives on this device (localStorage). */
+
+/* ---------- modern consistent icons (stroke style, drawn inline) ---------- */
+const P = {
+  'sunrise':'<path d="M12 3v4M5.6 7.6l2 2M18.4 7.6l-2 2"/><path d="M7 17a5 5 0 0 1 10 0"/><path d="M3 21h18M3 17h2M19 17h2"/>',
+  'sun':'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  'cloud-sun':'<path d="M12 3v2M5 6l1.5 1.5M19 6l-1.5 1.5"/><circle cx="12" cy="10" r="3"/><path d="M7 21h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.2 15 3.5 3.5 0 0 0 7 21z"/>',
+  'sunset':'<path d="M12 7V3M5.6 9.6l2-2M18.4 9.6l-2-2"/><path d="M7 17a5 5 0 0 1 10 0"/><path d="M3 21h18M3 17h2M19 17h2"/><path d="M12 7l-2 2.5h4z"/>',
+  'moon':'<path d="M20 13.5A8.5 8.5 0 1 1 10.5 4a7 7 0 0 0 9.5 9.5z"/>',
+  'flame':'<path d="M12 3c1 3-1.5 4.5-2.6 6C8.2 10.6 8 12 8 13.5A4.5 4.5 0 0 0 12.5 18 4.6 4.6 0 0 0 17 13.4c0-1.9-.8-3.2-1.7-4.6-.4 1-1 1.7-2 2.2.3-2.7-.3-5.7-1.3-8z"/><path d="M12 21a6.5 6.5 0 0 1-6.5-6.5c0-2 .8-3.7 1.8-5.2"/>',
+  'book-open':'<path d="M12 6c-2-1.4-4.5-2-8-2v14c3.5 0 6 .6 8 2 2-1.4 4.5-2 8-2V4c-3.5 0-6 .6-8 2z"/><path d="M12 6v14"/>',
+  'book':'<path d="M5 3h13a1 1 0 0 1 1 1v17H6a2 2 0 0 1-2-2V4a1 1 0 0 1 1-1z"/><path d="M4 19a2 2 0 0 1 2-2h13"/>',
+  'graduation':'<path d="M12 4L2 9l10 5 10-5z"/><path d="M6 11.5V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-4.5"/><path d="M22 9v5"/>',
+  'pill':'<path d="M10.5 3.5a5 5 0 0 1 7 7l-7 7a5 5 0 0 1-7-7z"/><path d="M7 7l7 7"/>',
+  'code':'<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',
+  'users':'<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.5 3.5 0 0 1 0 6.3M18.5 14.9c1.6.8 2.5 2.4 2.5 5.1"/>',
+  'sparkles':'<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z"/>',
+  'dumbbell':'<path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11"/>',
+  'heart':'<path d="M12 20.5S3.5 15.5 3.5 9.3A4.6 4.6 0 0 1 12 6a4.6 4.6 0 0 1 8.5 3.3c0 6.2-8.5 11.2-8.5 11.2z"/>',
+  'star':'<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>',
+  'clock':'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  'timer':'<path d="M10 2h4M12 6v6l3 2"/><circle cx="12" cy="14" r="8"/>',
+  'coffee':'<path d="M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 10h1.5a3 3 0 0 1 0 6H17M7 3.5c0 1-1 1.2-1 2.2M11 3.5c0 1-1 1.2-1 2.2"/>',
+  'footprints':'<path d="M7 4a2.4 3.4 0 1 1 .1 6.8A2.4 3.4 0 0 1 7 4zM17 13a2.4 3.4 0 1 1 .1 6.8A2.4 3.4 0 0 1 17 13z"/><path d="M6 14.5c1.8 0 3 1.2 3 2.8S7.8 20 6.4 20 4 18.8 4 17.3s.6-2.8 2-2.8zM16 7.5c1.8 0 3 1.2 3 2.8s-1.2 2.7-2.6 2.7S14 11.8 14 10.3s.6-2.8 2-2.8z"/>',
+  'droplets':'<path d="M12 3.5s6 6.6 6 11a6 6 0 1 1-12 0c0-4.4 6-11 6-11z"/>',
+  'pen':'<path d="M17 3.5a2.8 2.8 0 0 1 4 4L8 20.5l-5 1.5L4.5 17z"/>',
+  'target':'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="2"/>',
+  'calendar':'<rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  'landmark':'<path d="M12 3l9 5H3z"/><path d="M5 21v-9M9.7 21v-9M14.3 21v-9M19 21v-9M3 21h18"/>',
+  'leaf':'<path d="M5 19C5 10 11 4.5 20 4c.5 9-5 15-14 15"/><path d="M5 19c2-6 6-10 11-12"/>',
+  'wallet':'<path d="M3 7a2 2 0 0 1 2-2h13v3"/><path d="M3 7v10a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z"/><circle cx="16.5" cy="14" r="1.2"/>',
+  'phone-off':'<path d="M5 4h4l1.5 4.5L8 10.5a12 12 0 0 0 5.5 5.5l2-2.5L20 15v4a2 2 0 0 1-2.2 2A17.5 17.5 0 0 1 3 6.2 2 2 0 0 1 5 4z"/><path d="M4 4l16 16"/>',
+  'music':'<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  'briefcase':'<rect x="3" y="8" width="18" height="12" rx="2.5"/><path d="M9 8V6a3 3 0 0 1 3-3h0a3 3 0 0 1 3 3v2M3 13.5h18"/>',
+  'home':'<path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/>',
+  'check':'<path d="M4.5 12.5l5 5L19.5 7"/>',
+  'plus':'<path d="M12 5v14M5 12h14"/>',
+  'chevron-down':'<path d="M5 9.5l7 7 7-7"/>',
+  'more':'<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>',
+  'play':'<path d="M7 4.5l13 7.5-13 7.5z"/>',
+  'pause':'<path d="M7 4.5v15M17 4.5v15"/>',
+  'eye-off':'<path d="M4 4l16 16"/><path d="M9.9 5.2A9.5 9.5 0 0 1 12 5c5 0 8.5 4.5 9.5 7a12.6 12.6 0 0 1-3 3.9M6 7.5A12.4 12.4 0 0 0 2.5 12c1 2.5 4.5 7 9.5 7 1.4 0 2.7-.3 3.9-.9"/>',
+  'edit':'<path d="M17 3.5a2.8 2.8 0 0 1 4 4L8 20.5l-5 1.5L4.5 17z"/>',
+  'trash':'<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/>',
+  'move':'<path d="M12 3v18M3 12h18M12 3L8.5 6.5M12 3l3.5 3.5M12 21l-3.5-3.5M12 21l3.5-3.5M3 12l3.5-3.5M3 12l3.5 3.5M21 12l-3.5-3.5M21 12l-3.5 3.5"/>',
+  'tomorrow':'<path d="M4 5h11M11 2l3.5 3L11 8"/><path d="M20 19H9M13 16l-3.5 3L13 22"/>',
+  'list':'<path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><circle cx="4" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.4" fill="currentColor" stroke="none"/>',
+  'download':'<path d="M12 4v11M7 11l5 5 5-5M4 20h16"/>',
+  'upload':'<path d="M12 15V4M7 8l5-5 5 5M4 20h16"/>',
+  'sun-mode':'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  'arrow-up':'<path d="M12 19V5M6 11l6-6 6 6"/>',
+  'arrow-down':'<path d="M12 5v14M6 13l6 6 6-6"/>',
+  'x':'<path d="M6 6l12 12M18 6L6 18"/>'
+};
+const icon = (name, size) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${size?`width="${size}" height="${size}"`:''} aria-hidden="true">${P[name]||P.star}</svg>`;
+
+const TASK_ICONS = ['sunrise','sun','cloud-sun','sunset','moon','flame','book-open','book','graduation','pill','code','users','sparkles','dumbbell','heart','star','clock','timer','coffee','footprints','droplets','pen','target','calendar','landmark','leaf','wallet','music','briefcase','home'];
+const COLORS = ['#0e7a5f','#0284c7','#e8930c','#ea580c','#4f46e5','#db2777','#059669','#7c3aed','#dc2626','#0891b2'];
+const SLOTS = [
+  {id:'fajr', label:'بعد صلاة الفجر', icon:'sunrise'},
+  {id:'dhuhr', label:'بعد صلاة الظهر', icon:'sun'},
+  {id:'asr', label:'بعد صلاة العصر', icon:'cloud-sun'},
+  {id:'maghrib', label:'بعد صلاة المغرب', icon:'sunset'},
+  {id:'isha', label:'بعد صلاة العشاء', icon:'moon'},
+  {id:'none', label:'بدون وقت محدد', icon:'clock'}
+];
+const LEVELS = ['مبتدئ','مداوم','مجتهد','متقن'];
+const STORE_KEY = 'habitTrackerPWA.v1';
+
+/* ---------- dates ---------- */
+const pad = n => String(n).padStart(2,'0');
+const dateStr = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const today = () => dateStr(new Date());
+const parseDate = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const addDays = (s, n) => { const d = parseDate(s); d.setDate(d.getDate()+n); return dateStr(d); };
+const uid = () => Math.random().toString(36).slice(2,10) + Date.now().toString(36).slice(-4);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- state ---------- */
+function seedState(){
+  const t = today();
+  const prayers = [
+    ['صلاة الفجر','sunrise','#0e7a5f','fajr'],
+    ['صلاة الظهر','sun','#e8930c','dhuhr'],
+    ['صلاة العصر','cloud-sun','#0284c7','asr'],
+    ['صلاة المغرب','sunset','#ea580c','maghrib'],
+    ['صلاة العشاء','moon','#4f46e5','isha']
+  ];
+  return {
+    version:1, theme:'dark', flameStart:t,
+    habits: prayers.map(([title,ic,color,slot],i)=>({
+      id:uid()+i, title, icon:ic, color, slot, kind:'prayer',
+      targetMinutes:null, subjectId:null, daysMask:127, sortOrder:i*10, createdDate:t
+    })),
+    dayTasks:[], removed:{}, completions:{}, progress:{},
+    subjects:[], bank:0, bankApplied:{}, finalized:{}, timer:null
+  };
+}
+let state;
+try {
+  const raw = localStorage.getItem(STORE_KEY);
+  state = raw ? JSON.parse(raw) : seedState();
+  if (!state || state.version !== 1 || !Array.isArray(state.habits)) state = seedState();
+} catch(e){ state = seedState(); }
+const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch(e){} };
+save();
+
+/* ---------- day model ---------- */
+function tasksForDate(date){
+  const dow = parseDate(date).getDay(); // 0 Sun
+  const removed = new Set(state.removed[date] || []);
+  const list = [];
+  for (const h of state.habits){
+    if (h.createdDate > date) continue;
+    if (!(h.daysMask & (1 << dow))) continue;
+    if (removed.has(h.id)) continue;
+    list.push({key:'h:'+h.id, habitId:h.id, title:h.title, icon:h.icon, color:h.color,
+      slot:h.slot, kind:h.kind, targetMinutes:h.targetMinutes, subjectId:h.subjectId,
+      sortOrder:h.sortOrder, isPrayer:h.kind==='prayer', isDayOnly:false});
+  }
+  for (const t of state.dayTasks){
+    if (t.date !== date) continue;
+    list.push({key:'d:'+t.id, dayTaskId:t.id, title:t.title, icon:t.icon, color:t.color,
+      slot:t.slot, kind:'task', targetMinutes:t.targetMinutes, subjectId:t.subjectId,
+      sortOrder:t.sortOrder, isPrayer:false, isDayOnly:true});
+  }
+  const slotIdx = id => Math.max(0, SLOTS.findIndex(s=>s.id===id));
+  return list.sort((a,b)=> slotIdx(a.slot)-slotIdx(b.slot) || a.sortOrder-b.sortOrder);
+}
+const minutesDone = (date,key) => (state.progress[date] && state.progress[date][key]) || 0;
+function taskFraction(task, date){
+  if (task.targetMinutes) return minutesDone(date, task.key) / task.targetMinutes;
+  return (state.completions[date] || []).includes(task.key) ? 1 : 0;
+}
+const taskDone = (task,date) => taskFraction(task,date) >= 1;
+function dayRawPct(date){
+  const tasks = tasksForDate(date);
+  if (!tasks.length) return 0;
+  const sum = tasks.reduce((a,t)=>a+taskFraction(t,date),0);
+  return sum / tasks.length * 100;
+}
+function dayPct(date){
+  const raw = dayRawPct(date);
+  let pct = Math.min(100, raw);
+  if (state.bankApplied[date]) pct = Math.min(100, pct + state.bankApplied[date]);
+  else if (date === today() && raw < 70 && state.bank > 0)
+    pct = Math.min(70, pct + Math.min(state.bank, 70 - raw)); // virtual draw, settled when the day passes
+  return pct;
+}
+function finalizePastDays(){
+  let d = state.flameStart; const t = today(); let changed = false;
+  while (d < t){
+    if (!state.finalized[d]){
+      const raw = dayRawPct(d);
+      if (raw > 100) state.bank += raw - 100;
+      else if (raw < 70 && state.bank > 0){
+        const draw = Math.min(state.bank, 70 - raw);
+        state.bank -= draw; state.bankApplied[d] = draw;
+      }
+      state.finalized[d] = true; changed = true;
+    }
+    d = addDays(d,1);
+  }
+  if (changed) save();
+}
+/* Flame: 70% day qualifies; 4 levels x 4 qualifying days; one rest day per
+   level freezes it; a short break extinguishes but keeps the level (redo the
+   level's 4 days); a full week with no qualifying day drops one level only. */
+function flameState(){
+  let level = 0, progress = 0, restUsed = false, broken = false, missStreak = 0;
+  let d = state.flameStart; const t = today();
+  while (d <= t){
+    const qualifies = dayPct(d) >= 70;
+    if (qualifies){
+      missStreak = 0; broken = false; progress++;
+      if (progress >= 4){ if (level < 3) level++; progress = 0; restUsed = false; }
+    } else if (d < t){
+      if (!restUsed){ restUsed = true; }
+      else {
+        missStreak++;
+        if (missStreak >= 7){ level = Math.max(0, level-1); progress = 0; restUsed = false; broken = false; missStreak = 0; }
+        else { broken = true; progress = 0; }
+      }
+    }
+    d = addDays(d,1);
+  }
+  return {level, progress, restUsed, broken, litToday: dayPct(t) >= 70};
+}
+
+/* ---------- UI shell ---------- */
+let view = 'home';           // home | subjects | subject
+let openSubjectId = null;
+let flameOpen = false, defaultOpen = false, weekOpen = false;
+let pillHidden = false;      // session-only hide for the timer pill
+const $app = document.getElementById('app');
+const $sheet = document.getElementById('sheet-root');
+
+function toast(msg, sub){
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = esc(msg) + (sub ? `<small>${esc(sub)}</small>` : '');
+  document.getElementById('toast-root').appendChild(el);
+  setTimeout(()=>el.remove(), 4200);
+}
+function confetti(){
+  const box = document.createElement('div'); box.className = 'confetti';
+  const colors = ['#10b981','#0284c7','#f59e0b','#f97316','#db2777','#7c3aed'];
+  for (let i=0;i<70;i++){
+    const p = document.createElement('i');
+    p.style.left = Math.random()*100+'%';
+    p.style.background = colors[i%colors.length];
+    p.style.animationDuration = (1.6+Math.random()*1.6)+'s';
+    p.style.animationDelay = (Math.random()*.5)+'s';
+    box.appendChild(p);
+  }
+  document.body.appendChild(box);
+  setTimeout(()=>box.remove(), 4200);
+}
+function openSheet(html){
+  $sheet.innerHTML = `<div class="sheet-backdrop" id="backdrop"><div class="sheet" role="dialog">${html}</div></div>`;
+  document.getElementById('backdrop').addEventListener('click', e=>{
+    if (e.target.id === 'backdrop') closeSheet();
+  });
+}
+const closeSheet = () => { $sheet.innerHTML = ''; };
+
+const fmtHours = min => {
+  if (!min) return '0 ساعة';
+  const h = min/60;
+  return (Number.isInteger(h) ? h : h.toFixed(1)) + ' ساعة';
+};
+const subjectName = id => { const s = state.subjects.find(x=>x.id===id); return s ? s.name : null; };
+
+function taskCard(task, date, opts={}){
+  const done = taskDone(task, date);
+  const frac = taskFraction(task, date);
+  let sub = '';
+  if (task.targetMinutes){
+    const doneMin = minutesDone(date, task.key);
+    sub = `${doneMin} من ${task.targetMinutes} دقيقة · ${Math.round(Math.min(frac,9)*100)}%`;
+    const sn = subjectName(task.subjectId);
+    if (sn) sub += ` · مادة ${esc(sn)}`;
+  }
+  if (task.isDayOnly) sub += (sub?' ':'') + '<span class="badge">لهذا اليوم فقط</span>';
+  const progress = task.targetMinutes
+    ? `<div class="task-progress"><i style="width:${Math.min(100,frac*100)}%"></i></div>` : '';
+  return `<div class="task ${done?'done':''} ${opts.next?'next':''}" data-key="${task.key}">
+    <div class="task-ico" style="background:${task.color}">${icon(task.icon)}</div>
+    <button class="task-main" data-act="open" data-key="${task.key}">
+      <div class="task-title">${esc(task.title)}${opts.next?'<span class="badge">التالي</span>':''}</div>
+      ${sub?`<div class="task-sub">${sub}</div>`:''}${progress}
+    </button>
+    ${opts.noCheck?'':`<button class="check" data-act="toggle" data-key="${task.key}" aria-label="إتمام">${icon('check')}</button>`}
+    <button class="dots-btn" data-act="menu" data-key="${task.key}" aria-label="خيارات">${icon('more')}</button>
+  </div>`;
+}
+
+function render(){
+  document.documentElement.dataset.theme = state.theme;
+  finalizePastDays();
+  if (view === 'home') renderHome();
+  else if (view === 'subjects') renderSubjects();
+  else renderSubjectDetail();
+  renderTimerPill();
+}
+
+function bottomNav(){
+  return `<nav class="bottom-nav"><div class="bottom-nav-inner">
+    <button class="nav-btn ${view==='home'?'active':''}" data-nav="home">${icon('flame')}مهامي</button>
+    <button class="nav-btn ${view!=='home'?'active':''}" data-nav="subjects">${icon('graduation')}المواد الجامعية</button>
+  </div></nav>`;
+}
+
+function renderHome(){
+  const t = today();
+  const tasks = tasksForDate(t);
+  const pct = Math.round(dayPct(t));
+  const doneCount = tasks.filter(x=>taskDone(x,t)).length;
+  const nextTask = tasks.find(x=>!taskDone(x,t));
+  const fl = flameState();
+  const dateLabel = new Intl.DateTimeFormat('ar', {weekday:'long', day:'numeric', month:'long', year:'numeric'}).format(new Date());
+  const C = 2*Math.PI*44;
+  const heroMsg = pct >= 70 ? 'تجاوزت 70%، الشعلة مشتعلة 🔥 واصل!'
+    : pct >= 40 ? 'تقدم جميل، اقتربت من إشعال الشعلة'
+    : pct > 0 ? 'بداية موفقة، خطوة بعد خطوة'
+    : 'يوم جديد، ابدأ بأول مهمة';
+  const flameTitle = fl.litToday ? 'الشعلة مشتعلة' : fl.broken ? 'الشعلة منطفئة، أعد إشعالها' : 'شعلة المداومة';
+  const flameSub = `مستوى ${fl.level+1} · ${LEVELS[fl.level]} · ${fl.progress}/4 أيام فوق 70%` +
+    (fl.restUsed ? ' · استُعمل يوم الراحة' : ' · يوم الراحة متاح');
+
+  let slotsHtml = '';
+  for (const slot of SLOTS){
+    const inSlot = tasks.filter(x=>x.slot===slot.id);
+    if (!inSlot.length) continue;
+    const doneIn = inSlot.filter(x=>taskDone(x,t)).length;
+    slotsHtml += `<div class="slot-head">${icon(slot.icon)}${slot.label}<span class="count">${doneIn}/${inSlot.length}</span></div>`;
+    slotsHtml += inSlot.map(x=>taskCard(x,t,{next:nextTask && x.key===nextTask.key})).join('');
+  }
+  if (!tasks.length) slotsHtml = `<div class="empty">${icon('list')}<br>لا مهام اليوم بعد.<br>أضف مهمة من الزر بالأعلى.</div>`;
+
+  // default list
+  const defaults = state.habits.slice().sort((a,b)=>
+    SLOTS.findIndex(s=>s.id===a.slot)-SLOTS.findIndex(s=>s.id===b.slot) || a.sortOrder-b.sortOrder);
+  const defaultHtml = defaults.map(h=>taskCard(
+    {key:'h:'+h.id, habitId:h.id, title:h.title, icon:h.icon, color:h.color, slot:h.slot,
+     kind:h.kind, targetMinutes:h.targetMinutes, subjectId:h.subjectId, sortOrder:h.sortOrder,
+     isPrayer:h.kind==='prayer', isDayOnly:false}, t, {noCheck:true})).join('');
+
+  // weekly evaluation Sat–Fri
+  const dow = new Date().getDay();               // 0 Sun .. 6 Sat
+  const satOffset = (dow + 1) % 7;               // days since Saturday
+  const weekStart = addDays(t, -satOffset);
+  const dayNames = ['السبت','الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة'];
+  let weekHtml = '<div class="week-bars">';
+  let weekSum = 0;
+  for (let i=0;i<7;i++){
+    const d = addDays(weekStart,i);
+    const p = d > t ? 0 : Math.round(dayPct(d));
+    if (d <= t) weekSum += p;
+    weekHtml += `<div class="week-day"><b>${d>t?'—':p+'%'}</b>
+      <div class="bar ${p>=70?'qual':''}" style="height:${Math.max(5,p)}%"><i style="height:100%"></i></div>
+      <span>${dayNames[i]}</span></div>`;
+  }
+  weekHtml += `</div><p class="hint" style="margin-top:10px">متوسط الأسبوع حتى الآن: <b>${Math.round(weekSum/(satOffset+1))}%</b> · اليوم فوق 70% يُشعل الشعلة.</p>`;
+
+  $app.innerHTML = `
+    <div class="topbar">
+      <div><h1>مهامي اليومية</h1><div class="date">اليوم — ${dateLabel}</div></div>
+      <button class="icon-btn" id="theme-btn" aria-label="الوضع الفاتح/الداكن">${icon(state.theme==='dark'?'sun-mode':'moon')}</button>
+    </div>
+    <section class="hero">
+      <div class="ring-wrap">
+        <svg width="104" height="104"><circle class="ring-bg" cx="52" cy="52" r="44"/>
+        <circle class="ring-fg" cx="52" cy="52" r="44" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(100,pct)/100)}"/></svg>
+        <div class="ring-center"><b>${pct}%</b><span>إنجاز اليوم</span></div>
+      </div>
+      <div class="hero-info">
+        <div class="msg">${heroMsg}</div>
+        <div class="sub">أنجزت ${doneCount} من ${tasks.length} مهام اليوم${nextTask?`<br>التالي: ${esc(nextTask.title)}`:''}</div>
+      </div>
+    </section>
+    <section class="flame-card">
+      <button class="flame-head" id="flame-toggle">
+        <div class="flame-orb ${fl.litToday?'lit':''}">${icon('flame')}</div>
+        <div><div class="t">${flameTitle}</div><div class="s">${flameSub}</div></div>
+        <div class="level-dots">${[0,1,2,3].map(i=>`<i class="${i<fl.progress?'on':''}"></i>`).join('')}</div>
+      </button>
+      ${flameOpen?`<div class="flame-detail">
+        اليوم الذي يبلغ <b>70%</b> فأكثر يُشعل الشعلة ويُحسب في مستواك.
+        كل مستوى يحتاج <b>4 أيام</b> مؤهِّلة، ولك <b>يوم راحة واحد</b> في كل مستوى تُجمَّد فيه الشعلة.
+        انقطاع قصير يطفئ الشعلة ويبقي مستواك، وتعيد إشعالها بإعادة أيام المستوى الأربعة.
+        أسبوع كامل دون يوم فوق 70% ينزّلك مستوى واحدًا فقط.
+        <div class="levels-row">${LEVELS.map((l,i)=>
+          `<div class="level-chip ${i===fl.level?'current':i<fl.level?'done':''}">${l}</div>`).join('')}</div>
+      </div>`:''}
+    </section>
+    <div class="section-head"><h2>مهام اليوم — ${pct}%</h2>
+      <button class="btn btn-primary" id="add-today">${icon('plus')}مهمة لليوم فقط</button></div>
+    ${slotsHtml}
+    <section class="collapse ${weekOpen?'open':''}">
+      <button id="week-toggle">${icon('calendar')}تقييم الأسبوع<span class="chev">${icon('chevron-down')}</span></button>
+      <div class="collapse-body">${weekHtml}</div>
+    </section>
+    <section class="collapse ${defaultOpen?'open':''}">
+      <button id="default-toggle">${icon('list')}القائمة الافتراضية<span class="chev">${icon('chevron-down')}</span></button>
+      <div class="collapse-body">
+        <p class="hint">هذه مهامك الدائمة كل يوم. ما تضيفه من هنا يدخل القائمة الافتراضية مباشرة.</p>
+        ${defaultHtml}
+        <button class="btn btn-primary" id="add-default" style="width:100%;justify-content:center">${icon('plus')}مهمة افتراضية</button>
+      </div>
+    </section>
+    <section class="collapse open">
+      <button>${icon('download')}النسخة الاحتياطية</button>
+      <div class="collapse-body">
+        <p class="hint">بياناتك محفوظة على هذا الجهاز فقط. صدّر نسخة احتياطية لتحفظها أو تنقلها، واستوردها عند الحاجة.</p>
+        <div class="settings-row">
+          <button class="btn btn-ghost" id="export-btn">${icon('download')}تصدير نسخة</button>
+          <button class="btn btn-ghost" id="import-btn">${icon('upload')}استيراد نسخة</button>
+        </div>
+        <input type="file" id="import-file" accept="application/json,.json" hidden>
+      </div>
+    </section>
+    ${bottomNav()}`;
+
+  document.getElementById('theme-btn').onclick = () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark'; save(); render();
+  };
+  document.getElementById('flame-toggle').onclick = () => { flameOpen = !flameOpen; render(); };
+  document.getElementById('week-toggle').onclick = () => { weekOpen = !weekOpen; render(); };
+  document.getElementById('default-toggle').onclick = () => { defaultOpen = !defaultOpen; render(); };
+  document.getElementById('add-today').onclick = () => taskForm({scope:'today'});
+  document.getElementById('add-default').onclick = () => taskForm({scope:'default'});
+  document.getElementById('export-btn').onclick = exportBackup;
+  const fileInput = document.getElementById('import-file');
+  document.getElementById('import-btn').onclick = () => fileInput.click();
+  fileInput.onchange = () => importBackup(fileInput.files[0]);
+  bindTaskButtons(t);
+  bindNav();
+}
+
+function bindNav(){
+  $app.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>{
+    view = b.dataset.nav; openSubjectId = null; render();
+    window.scrollTo({top:0});
+  });
+}
+function bindTaskButtons(date){
+  $app.querySelectorAll('[data-act]').forEach(el=>{
+    el.onclick = () => {
+      const task = tasksForDate(date).find(x=>x.key===el.dataset.key)
+        || (()=>{ const h = state.habits.find(x=>'h:'+x.id===el.dataset.key);
+          return h && {key:'h:'+h.id, habitId:h.id, title:h.title, icon:h.icon, color:h.color,
+            slot:h.slot, kind:h.kind, targetMinutes:h.targetMinutes, subjectId:h.subjectId,
+            isPrayer:h.kind==='prayer', isDayOnly:false}; })();
+      if (!task) return;
+      if (el.dataset.act === 'toggle') toggleTask(task, date);
+      else if (el.dataset.act === 'menu') taskMenu(task, date);
+      else if (el.dataset.act === 'open'){
+        if (task.targetMinutes) timerSheet(task, date);
+        else taskMenu(task, date);
+      }
+    };
+  });
+}
+function toggleTask(task, date){
+  const wasLit = dayPct(date) >= 70;
+  if (task.targetMinutes){
+    state.progress[date] = state.progress[date] || {};
+    state.progress[date][task.key] = taskDone(task,date) ? 0 : task.targetMinutes;
+  } else {
+    state.completions[date] = state.completions[date] || [];
+    const i = state.completions[date].indexOf(task.key);
+    if (i >= 0) state.completions[date].splice(i,1);
+    else state.completions[date].push(task.key);
+  }
+  save(); render();
+  if (!wasLit && dayPct(date) >= 70 && date === today()){
+    confetti(); toast('اشتعلت الشعلة 🔥', 'بلغت 70% من مهام اليوم، واصل يا بطل');
+  }
+}
+
+/* ---------- task form & menu ---------- */
+function taskForm({scope, existing=null}){
+  // scope: 'today' (home add = today only) | 'default' (default list add).
+  // No scope question is ever asked; where you add from decides.
+  const isEdit = !!existing;
+  const draft = {
+    title: existing?.title || '',
+    icon: existing?.icon || 'star',
+    color: existing?.color || COLORS[0],
+    slot: existing?.slot || 'fajr',
+    timed: !!existing?.targetMinutes,
+    target: existing?.targetMinutes || 60,
+    subjectId: existing?.subjectId || ''
+  };
+  const heading = isEdit ? 'تعديل المهمة'
+    : scope === 'today' ? 'مهمة جديدة اليوم فقط' : 'مهمة جديدة في القائمة الافتراضية';
+  const hint = isEdit ? ''
+    : scope === 'today' ? 'تُضاف اليوم فقط، ولن تدخل قائمتك الافتراضية.'
+    : 'تُضاف مباشرة إلى قائمتك الافتراضية وتظهر كل يوم.';
+  openSheet(`
+    <h3>${heading}</h3><p class="hint">${hint}</p>
+    <div class="field"><label>اسم المهمة</label>
+      <input id="f-title" value="${esc(draft.title)}" placeholder="مثال: مراجعة حزب"></div>
+    <div class="field"><label>القسم</label>
+      <select id="f-slot">${SLOTS.map(s=>`<option value="${s.id}" ${draft.slot===s.id?'selected':''}>${s.label}</option>`).join('')}</select></div>
+    <div class="field"><label>نوع المهمة</label>
+      <div class="seg" id="f-type">
+        <button data-v="0" class="${draft.timed?'':'on'}">عادية</button>
+        <button data-v="1" class="${draft.timed?'on':''}">دراسة بمؤقّت</button>
+      </div></div>
+    <div id="f-timed" style="display:${draft.timed?'block':'none'}">
+      <div class="field"><label>المدة المستهدفة (دقائق)</label>
+        <input id="f-target" type="number" min="5" step="5" value="${draft.target}"></div>
+      <div class="field"><label>المادة الجامعية (اختياري)</label>
+        <select id="f-subject">
+          <option value="">بدون مادة</option>
+          ${state.subjects.map(s=>`<option value="${s.id}" ${draft.subjectId===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}
+        </select>
+        ${state.subjects.length?'':'<p class="hint" style="margin:6px 0 0">لا مواد بعد، أضف موادك من صفحة المواد الجامعية وستظهر هنا مباشرة.</p>'}
+      </div>
+    </div>
+    <div class="field"><label>الأيقونة</label>
+      <div class="icon-grid" id="f-icons">${TASK_ICONS.map(n=>
+        `<button class="icon-pick ${draft.icon===n?'on':''}" data-icon="${n}" aria-label="${n}">${icon(n)}</button>`).join('')}</div></div>
+    <div class="field"><label>اللون</label>
+      <div class="color-row" id="f-colors">${COLORS.map(c=>
+        `<button class="color-pick ${draft.color===c?'on':''}" data-color="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div></div>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost" id="f-cancel">إلغاء</button>
+      <button class="btn btn-primary" id="f-save">${isEdit?'حفظ التعديل':'إضافة المهمة'}</button>
+    </div>`);
+  const q = s => $sheet.querySelector(s);
+  q('#f-type').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    draft.timed = b.dataset.v === '1';
+    q('#f-type').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b));
+    q('#f-timed').style.display = draft.timed ? 'block' : 'none';
+  });
+  q('#f-icons').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    draft.icon = b.dataset.icon;
+    q('#f-icons').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b));
+  });
+  q('#f-colors').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    draft.color = b.dataset.color;
+    q('#f-colors').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b));
+  });
+  q('#f-cancel').onclick = closeSheet;
+  q('#f-save').onclick = () => {
+    const title = q('#f-title').value.trim();
+    if (!title){ toast('اكتب اسم المهمة أولًا'); return; }
+    const data = {
+      title, icon:draft.icon, color:draft.color, slot:q('#f-slot').value,
+      targetMinutes: draft.timed ? Math.max(5, parseInt(q('#f-target').value)||60) : null,
+      subjectId: draft.timed ? (q('#f-subject').value || null) : null
+    };
+    if (isEdit){
+      if (existing.dayTaskId){
+        Object.assign(state.dayTasks.find(x=>x.id===existing.dayTaskId), data);
+      } else {
+        const h = state.habits.find(x=>x.id===existing.habitId);
+        Object.assign(h, data);
+        if (h.kind === 'prayer'){ h.targetMinutes = null; h.subjectId = null; }
+      }
+      toast('حُفظ التعديل');
+    } else if (scope === 'today'){
+      state.dayTasks.push({id:uid(), date:today(), sortOrder:Date.now()%100000, ...data});
+      toast('أُضيفت لليوم فقط');
+    } else {
+      state.habits.push({id:uid(), kind:'task', daysMask:127, createdDate:today(),
+        sortOrder:Date.now()%100000, ...data});
+      toast('أُضيفت إلى قائمتك الافتراضية');
+    }
+    save(); closeSheet(); render();
+  };
+}
+
+function taskMenu(task, date){
+  const items = [];
+  if (task.targetMinutes) items.push(['timer','timer','فتح مؤقّت الدراسة']);
+  items.push(['edit','edit','تعديل المهمة']);
+  if (!task.isPrayer){
+    items.push(['move','move','نقل إلى قسم آخر']);
+    items.push(['up','arrow-up','تقديم في القسم']);
+    items.push(['down','arrow-down','تأخير في القسم']);
+    if (!taskDone(task,date)) items.push(['carry','tomorrow','نقلها إلى الغد']);
+  }
+  if (task.isDayOnly) items.push(['delete','trash','حذف هذه المهمة']);
+  else if (!task.isPrayer){
+    items.push(['remove-today','x','إزالتها من اليوم فقط']);
+    items.push(['delete-default','trash','حذفها من القائمة الافتراضية نهائيًا']);
+  }
+  openSheet(`<h3>${esc(task.title)}</h3><p class="hint">${task.isPrayer?'صلاة ثابتة في قائمتك':task.isDayOnly?'مهمة لهذا اليوم فقط':'مهمة من قائمتك الافتراضية'}</p>
+    ${items.map(([act,ic,label])=>`<button class="menu-item ${act.startsWith('delete')?'danger':''}" data-menu="${act}">${icon(ic)}${label}</button>`).join('')}`);
+  $sheet.querySelectorAll('[data-menu]').forEach(b=>b.onclick=()=>{
+    const act = b.dataset.menu;
+    if (act === 'timer'){ timerSheet(task, date); }
+    else if (act === 'edit'){ taskForm({scope: task.isDayOnly?'today':'default', existing:task}); }
+    else if (act === 'move'){ moveSheet(task, date); }
+    else if (act === 'up' || act === 'down'){ reorder(task, act==='up'?-1:1); closeSheet(); render(); }
+    else if (act === 'carry'){ carryToTomorrow(task, date); closeSheet(); render(); toast('نُقلت إلى الغد'); }
+    else if (act === 'delete'){
+      state.dayTasks = state.dayTasks.filter(x=>x.id!==task.dayTaskId);
+      save(); closeSheet(); render(); toast('حُذفت المهمة');
+    }
+    else if (act === 'remove-today'){
+      state.removed[date] = [...new Set([...(state.removed[date]||[]), task.habitId])];
+      save(); closeSheet(); render(); toast('أُزيلت من اليوم فقط');
+    }
+    else if (act === 'delete-default'){
+      state.habits = state.habits.filter(x=>x.id!==task.habitId);
+      save(); closeSheet(); render(); toast('حُذفت من القائمة الافتراضية');
+    }
+  });
+}
+function moveSheet(task, date){
+  openSheet(`<h3>نقل «${esc(task.title)}»</h3><p class="hint">اختر القسم الجديد${task.isDayOnly?'':'، وسيبقى مكانها الجديد في قائمتك الافتراضية'}.</p>
+    ${SLOTS.map(s=>`<button class="menu-item" data-slot="${s.id}">${icon(s.icon)}${s.label}${task.slot===s.id?' ✓':''}</button>`).join('')}`);
+  $sheet.querySelectorAll('[data-slot]').forEach(b=>b.onclick=()=>{
+    if (task.dayTaskId) state.dayTasks.find(x=>x.id===task.dayTaskId).slot = b.dataset.slot;
+    else state.habits.find(x=>x.id===task.habitId).slot = b.dataset.slot;
+    save(); closeSheet(); render();
+  });
+}
+function reorder(task, dir){
+  const date = today();
+  const peers = tasksForDate(date).filter(x=>x.slot===task.slot && !x.isPrayer);
+  const i = peers.findIndex(x=>x.key===task.key);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= peers.length) return;
+  const a = peers[i], b = peers[j];
+  const setOrder = (t,v)=>{ if (t.dayTaskId) state.dayTasks.find(x=>x.id===t.dayTaskId).sortOrder=v;
+    else state.habits.find(x=>x.id===t.habitId).sortOrder=v; };
+  const ao = a.sortOrder, bo = b.sortOrder;
+  setOrder(a, bo); setOrder(b, ao);
+  if (ao === bo) setOrder(a, bo + dir);
+  save();
+}
+function carryToTomorrow(task, date){
+  const tomorrow = addDays(date,1);
+  if (task.dayTaskId){
+    const t = state.dayTasks.find(x=>x.id===task.dayTaskId);
+    t.date = tomorrow;
+    if (state.progress[date]?.[task.key]){
+      state.progress[tomorrow] = state.progress[tomorrow] || {};
+      state.progress[tomorrow][task.key] = state.progress[date][task.key];
+      delete state.progress[date][task.key];
+    }
+  } else {
+    state.removed[date] = [...new Set([...(state.removed[date]||[]), task.habitId])];
+    const remaining = task.targetMinutes
+      ? Math.max(5, task.targetMinutes - minutesDone(date, task.key)) : null;
+    state.dayTasks.push({id:uid(), date:tomorrow, title:task.title, icon:task.icon,
+      color:task.color, slot:task.slot, targetMinutes:remaining,
+      subjectId:task.subjectId, sortOrder:Date.now()%100000});
+  }
+  save();
+}
+
+/* ---------- subjects ---------- */
+function renderSubjects(){
+  const cards = state.subjects.map(s=>{
+    const items = s.items || [];
+    const done = items.filter(i=>i.done).length;
+    const next = items.find(i=>!i.done);
+    return `<button class="subject-card" data-subject="${s.id}">
+      <div class="task-ico" style="background:${s.color}">${icon(s.icon||'graduation')}</div>
+      <h3>${esc(s.name)}</h3>
+      <p>${fmtHours(s.totalMinutes||0)} دراسة · ${done}/${items.length} عنصرًا</p>
+      <div class="task-progress"><i style="width:${items.length?done/items.length*100:0}%"></i></div>
+      <p style="margin-top:7px">${next?`توقفت عند: <b>${esc(next.title)}</b>`:'أكملت كل العناصر 🎉'}</p>
+    </button>`;
+  }).join('');
+  $app.innerHTML = `
+    <div class="topbar"><div><h1>المواد الجامعية</h1>
+      <div class="date">موادك وعناصرها وساعات دراستها</div></div>
+      <button class="icon-btn" id="theme-btn" aria-label="الوضع الفاتح/الداكن">${icon(state.theme==='dark'?'sun-mode':'moon')}</button></div>
+    <div class="section-head"><h2>موادي</h2>
+      <button class="btn btn-primary" id="add-subject">${icon('plus')}مادة جديدة</button></div>
+    ${state.subjects.length ? `<div class="subject-grid">${cards}</div>`
+      : `<div class="empty">${icon('graduation')}<br>لا مواد بعد.<br>أضف أول مادة وستظهر تلقائيًا عند إضافة مهمة دراسة.</div>`}
+    ${bottomNav()}`;
+  document.getElementById('theme-btn').onclick = () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark'; save(); render();
+  };
+  document.getElementById('add-subject').onclick = () => subjectForm();
+  $app.querySelectorAll('[data-subject]').forEach(b=>b.onclick=()=>{
+    openSubjectId = b.dataset.subject; view = 'subject'; render(); window.scrollTo({top:0});
+  });
+  bindNav();
+}
+function subjectForm(){
+  let color = COLORS[1], ic = 'graduation', hasTD = false, hasTP = false;
+  openSheet(`<h3>مادة جامعية جديدة</h3>
+    <p class="hint">Chapters موجودة دائمًا. اختر إن كانت المادة فيها TD أو TP أو كلاهما.</p>
+    <div class="field"><label>اسم المادة</label><input id="s-name" placeholder="مثال: Compilation"></div>
+    <div class="field"><label>أقسام المادة</label>
+      <div class="seg" id="s-parts">
+        <button data-v="td">TD</button><button data-v="tp">TP</button>
+      </div></div>
+    <div class="field"><label>الأيقونة</label>
+      <div class="icon-grid" id="s-icons">${['graduation','book-open','code','pen','target','flask'].filter(n=>P[n]).concat(['book','star','clock','sparkles','landmark','briefcase']).map(n=>
+        `<button class="icon-pick ${ic===n?'on':''}" data-icon="${n}">${icon(n)}</button>`).join('')}</div></div>
+    <div class="field"><label>اللون</label>
+      <div class="color-row" id="s-colors">${COLORS.map(c=>
+        `<button class="color-pick ${color===c?'on':''}" data-color="${c}" style="background:${c}"></button>`).join('')}</div></div>
+    <div class="sheet-actions"><button class="btn btn-ghost" id="s-cancel">إلغاء</button>
+    <button class="btn btn-primary" id="s-save">إضافة المادة</button></div>`);
+  const q = s => $sheet.querySelector(s);
+  q('#s-parts').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    if (b.dataset.v==='td') hasTD = !hasTD; else hasTP = !hasTP;
+    b.classList.toggle('on');
+  });
+  q('#s-icons').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    ic = b.dataset.icon;
+    q('#s-icons').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+  });
+  q('#s-colors').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    color = b.dataset.color;
+    q('#s-colors').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+  });
+  q('#s-cancel').onclick = closeSheet;
+  q('#s-save').onclick = () => {
+    const name = q('#s-name').value.trim();
+    if (!name){ toast('اكتب اسم المادة أولًا'); return; }
+    state.subjects.push({id:uid(), name, color, icon:ic, hasTD, hasTP, totalMinutes:0, items:[]});
+    save(); closeSheet(); render(); toast(`أُضيفت مادة ${name}`);
+  };
+}
+function renderSubjectDetail(){
+  const s = state.subjects.find(x=>x.id===openSubjectId);
+  if (!s){ view='subjects'; renderSubjects(); return; }
+  const items = s.items || [];
+  const done = items.filter(i=>i.done).length;
+  const sections = [['chapter','Chapters'], ...(s.hasTD?[['td','TD']]:[]), ...(s.hasTP?[['tp','TP']]:[])];
+  let html = `
+    <div class="topbar"><div><h1>${esc(s.name)}</h1><div class="date">تفاصيل المادة وتقدمك فيها</div></div>
+      <button class="icon-btn" id="back-btn" aria-label="رجوع">${icon('arrow-up')}</button></div>
+    <section class="stat-hero"><b>${fmtHours(s.totalMinutes||0)}</b>
+      <p>مجموع ساعات دراسة ${esc(s.name)} · أنجزت ${done} من ${items.length} عنصرًا (${items.length?Math.round(done/items.length*100):0}%)</p>
+      <div class="task-progress" style="background:rgba(255,255,255,.3)"><i style="width:${items.length?done/items.length*100:0}%;background:#fff"></i></div>
+    </section>`;
+  for (const [type,label] of sections){
+    const list = items.filter(i=>i.type===type);
+    const nextId = (list.find(i=>!i.done)||{}).id;
+    html += `<div class="section-head"><h2>${label}</h2>
+      <button class="btn btn-ghost" data-add-item="${type}">${icon('plus')}عنصر</button></div>`;
+    if (!list.length) html += `<p class="hint" style="color:var(--muted)">لا عناصر بعد، أضف أول عنصر.</p>`;
+    html += list.map(i=>`<div class="item-row ${i.done?'done':''} ${i.id===nextId?'next':''}">
+      <button class="check ${i.done?'':''}" data-item-toggle="${i.id}" style="${i.done?'background:linear-gradient(135deg,var(--green-2),var(--blue));border-color:transparent':''}" aria-label="إتمام">${icon('check')}</button>
+      <div class="item-title">${esc(i.title)}${i.id===nextId?'<span class="badge">توقفت عند</span>':''}</div>
+      <button class="mini-btn" data-item-up="${i.id}" aria-label="تقديم">${icon('arrow-up')}</button>
+      <button class="mini-btn" data-item-down="${i.id}" aria-label="تأخير">${icon('arrow-down')}</button>
+      <button class="mini-btn" data-item-del="${i.id}" aria-label="حذف">${icon('trash')}</button>
+    </div>`).join('');
+  }
+  html += `<section class="collapse open"><button>${icon('clock')}وقت دراسة يدوي</button>
+    <div class="collapse-body"><p class="hint">درست دون المؤقّت؟ أضف الدقائق بنفسك إلى مجموع ساعات المادة.</p>
+    <div class="settings-row">
+      <input id="manual-min" type="number" min="1" placeholder="دقائق" style="flex:1;padding:11px 14px;border-radius:12px;border:1.5px solid var(--border);background:var(--input);color:var(--text);font-size:15px">
+      <button class="btn btn-primary" id="manual-add">إضافة</button>
+    </div></div></section>
+    <button class="btn btn-danger" id="delete-subject" style="width:100%;justify-content:center;margin-top:16px">${icon('trash')}حذف المادة نهائيًا</button>
+    ${bottomNav()}`;
+  $app.innerHTML = html;
+  document.getElementById('back-btn').onclick = () => { view='subjects'; render(); };
+  $app.querySelectorAll('[data-add-item]').forEach(b=>b.onclick=()=>itemForm(s, b.dataset.addItem));
+  $app.querySelectorAll('[data-item-toggle]').forEach(b=>b.onclick=()=>{
+    const it = s.items.find(i=>i.id===b.dataset.itemToggle);
+    it.done = !it.done; save(); render();
+  });
+  const moveItem = (id,dir)=>{
+    const idx = s.items.findIndex(i=>i.id===id);
+    const type = s.items[idx].type;
+    let j = idx + dir;
+    while (j>=0 && j<s.items.length && s.items[j].type!==type) j += dir;
+    if (j<0 || j>=s.items.length) return;
+    [s.items[idx], s.items[j]] = [s.items[j], s.items[idx]];
+    save(); render();
+  };
+  $app.querySelectorAll('[data-item-up]').forEach(b=>b.onclick=()=>moveItem(b.dataset.itemUp,-1));
+  $app.querySelectorAll('[data-item-down]').forEach(b=>b.onclick=()=>moveItem(b.dataset.itemDown,1));
+  $app.querySelectorAll('[data-item-del]').forEach(b=>b.onclick=()=>{
+    s.items = s.items.filter(i=>i.id!==b.dataset.itemDel); save(); render();
+  });
+  document.getElementById('manual-add').onclick = () => {
+    const v = parseInt(document.getElementById('manual-min').value);
+    if (!v || v<1){ toast('اكتب عدد الدقائق'); return; }
+    s.totalMinutes = (s.totalMinutes||0) + v; save(); render();
+    toast(`أُضيفت ${v} دقيقة إلى ${s.name}`);
+  };
+  document.getElementById('delete-subject').onclick = () => {
+    openSheet(`<h3>حذف مادة ${esc(s.name)}؟</h3>
+      <p class="hint">ستُحذف عناصرها وساعاتها نهائيًا. مهام الدراسة المرتبطة بها تبقى بمددها دون مادة.</p>
+      <div class="sheet-actions"><button class="btn btn-ghost" id="d-cancel">إلغاء</button>
+      <button class="btn btn-danger" id="d-yes">نعم، احذفها</button></div>`);
+    $sheet.querySelector('#d-cancel').onclick = closeSheet;
+    $sheet.querySelector('#d-yes').onclick = () => {
+      state.subjects = state.subjects.filter(x=>x.id!==s.id);
+      state.habits.forEach(h=>{ if (h.subjectId===s.id) h.subjectId=null; });
+      state.dayTasks.forEach(t=>{ if (t.subjectId===s.id) t.subjectId=null; });
+      save(); closeSheet(); view='subjects'; render(); toast('حُذفت المادة');
+    };
+  };
+  bindNav();
+}
+function itemForm(subject, type){
+  const label = type==='chapter' ? 'Chapter' : type.toUpperCase();
+  const count = subject.items.filter(i=>i.type===type).length;
+  openSheet(`<h3>عنصر ${label} جديد</h3>
+    <div class="field"><label>اسم العنصر</label>
+    <input id="i-title" value="${label} ${count+1}"></div>
+    <div class="sheet-actions"><button class="btn btn-ghost" id="i-cancel">إلغاء</button>
+    <button class="btn btn-primary" id="i-save">إضافة العنصر</button></div>`);
+  $sheet.querySelector('#i-cancel').onclick = closeSheet;
+  $sheet.querySelector('#i-save').onclick = () => {
+    const title = $sheet.querySelector('#i-title').value.trim();
+    if (!title){ toast('اكتب اسم العنصر'); return; }
+    subject.items.push({id:uid(), type, title, done:false});
+    save(); closeSheet(); render();
+  };
+}
+
+/* ---------- study timer 50/10 ---------- */
+const STUDY_MIN = 50, BREAK_MIN = 10;
+let timerTick = null;
+
+function creditMinutes(task, date, minutes){
+  if (!minutes) return;
+  state.progress[date] = state.progress[date] || {};
+  state.progress[date][task.key] = Math.max(0, (state.progress[date][task.key]||0) + minutes);
+  if (task.subjectId){
+    const s = state.subjects.find(x=>x.id===task.subjectId);
+    if (s) s.totalMinutes = Math.max(0, (s.totalMinutes||0) + minutes);
+  }
+  save();
+}
+function beep(){
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [880, 1174, 880].forEach((f,i)=>{
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f; o.type = 'sine';
+      g.gain.setValueAtTime(.18, ctx.currentTime + i*.28);
+      g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + i*.28 + .26);
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + i*.28); o.stop(ctx.currentTime + i*.28 + .28);
+    });
+  } catch(e){}
+  if (navigator.vibrate) navigator.vibrate([220,120,220]);
+}
+function timerTask(){
+  if (!state.timer) return null;
+  return tasksForDate(state.timer.date).find(t=>t.key===state.timer.key) || null;
+}
+function timerRemainingMs(){
+  const tm = state.timer; if (!tm) return 0;
+  return tm.paused ? tm.remainingMs : Math.max(0, tm.endsAt - Date.now());
+}
+function startTimer(task, date){
+  state.timer = {key:task.key, date, phase:'study', round:1,
+    endsAt: Date.now() + STUDY_MIN*60000, remainingMs: STUDY_MIN*60000, paused:false};
+  pillHidden = false; save(); armTimer(); render();
+}
+function armTimer(){
+  clearInterval(timerTick);
+  if (!state.timer) return;
+  timerTick = setInterval(()=>{
+    if (!state.timer){ clearInterval(timerTick); return; }
+    if (!state.timer.paused && timerRemainingMs() <= 0) advancePhase();
+    else { updateTimerUI(); }
+  }, 500);
+}
+function advancePhase(){
+  const tm = state.timer; const task = timerTask();
+  if (!tm || !task){ state.timer = null; save(); render(); return; }
+  if (tm.phase === 'study'){
+    creditMinutes(task, tm.date, STUDY_MIN);
+    tm.phase = 'break'; tm.endsAt = Date.now() + BREAK_MIN*60000;
+    tm.remainingMs = BREAK_MIN*60000; tm.paused = false;
+    save(); beep();
+    openSheet(`<h3>وقت الراحة ☕</h3>
+      <p class="hint">أنهيت 50 دقيقة دراسة. خذ 10 دقائق راحة، وهي محسوبة ضمن ساعة الدراسة.</p>
+      <p class="hint" style="font-weight:800;color:var(--amber)">الراحة لا تستعمل فيها الهاتف، بل أرِح جسدك</p>
+      <div class="sheet-actions"><button class="btn btn-primary" id="br-ok">حسنًا، سأرتاح</button></div>`);
+    $sheet.querySelector('#br-ok').onclick = closeSheet;
+  } else {
+    creditMinutes(task, tm.date, BREAK_MIN);
+    tm.phase = 'study'; tm.round++;
+    tm.endsAt = Date.now() + STUDY_MIN*60000;
+    tm.remainingMs = STUDY_MIN*60000; tm.paused = false;
+    save(); beep();
+    toast('انتهت الراحة', `ابدأ الجولة ${tm.round} من الدراسة`);
+  }
+  render();
+}
+function pauseResumeTimer(){
+  const tm = state.timer; if (!tm) return;
+  if (tm.paused){ tm.endsAt = Date.now() + tm.remainingMs; tm.paused = false; }
+  else { tm.remainingMs = timerRemainingMs(); tm.paused = true; }
+  save(); render();
+}
+function stopTimer(){
+  const tm = state.timer; const task = timerTask();
+  if (tm && task){
+    const phaseMin = tm.phase === 'study' ? STUDY_MIN : BREAK_MIN;
+    const elapsedMin = Math.floor((phaseMin*60000 - timerRemainingMs()) / 60000);
+    if (elapsedMin > 0){
+      creditMinutes(task, tm.date, elapsedMin);
+      toast(`سُجّلت ${elapsedMin} دقيقة في المهمة`);
+    }
+  }
+  state.timer = null; clearInterval(timerTick); save(); closeSheet(); render();
+}
+const fmtClock = ms => {
+  const s = Math.ceil(ms/1000);
+  return `${pad(Math.floor(s/60))}:${pad(s%60)}`;
+};
+function renderTimerPill(){
+  document.querySelectorAll('.timer-pill,.timer-chip').forEach(e=>e.remove());
+  const tm = state.timer; const task = timerTask();
+  if (!tm || !task) return;
+  const el = document.createElement(pillHidden ? 'button' : 'div');
+  if (pillHidden){
+    el.className = 'timer-chip';
+    el.innerHTML = `${icon(tm.phase==='break'?'coffee':'timer')}<span class="tp-time">${fmtClock(timerRemainingMs())}</span>`;
+    el.onclick = () => { pillHidden = false; renderTimerPill(); };
+  } else {
+    el.className = 'timer-pill';
+    el.innerHTML = `<span class="tp-name">${tm.phase==='break'?'راحة':esc(task.title)}</span>
+      <span class="tp-time">${fmtClock(timerRemainingMs())}</span>
+      <button data-tp="pause" aria-label="إيقاف مؤقت">${icon(tm.paused?'play':'pause')}</button>
+      <button data-tp="open" aria-label="فتح المؤقت">${icon('timer')}</button>
+      <button data-tp="hide" aria-label="إخفاء">${icon('chevron-down')}</button>`;
+    el.querySelector('[data-tp="pause"]').onclick = pauseResumeTimer;
+    el.querySelector('[data-tp="open"]').onclick = () => timerSheet(task, tm.date);
+    el.querySelector('[data-tp="hide"]').onclick = () => { pillHidden = true; renderTimerPill(); };
+  }
+  document.body.appendChild(el);
+}
+function updateTimerUI(){
+  const tm = state.timer; if (!tm) return;
+  document.querySelectorAll('.tp-time').forEach(e=>e.textContent = fmtClock(timerRemainingMs()));
+  const big = document.getElementById('timer-big');
+  if (big){
+    big.textContent = fmtClock(timerRemainingMs());
+    const phaseMin = tm.phase==='study' ? STUDY_MIN : BREAK_MIN;
+    const frac = 1 - timerRemainingMs()/(phaseMin*60000);
+    const ring = document.getElementById('timer-ring-fg');
+    if (ring){ const C = 2*Math.PI*92; ring.style.strokeDashoffset = C*(1-frac); }
+  }
+}
+function timerSheet(task, date){
+  const tm = state.timer;
+  const mine = tm && tm.key === task.key && tm.date === date;
+  const doneMin = minutesDone(date, task.key);
+  const C = 2*Math.PI*92;
+  const phaseMin = mine && tm.phase==='break' ? BREAK_MIN : STUDY_MIN;
+  const frac = mine ? 1 - timerRemainingMs()/(phaseMin*60000) : 0;
+  openSheet(`
+    <h3>${esc(task.title)}</h3>
+    <p class="hint">${doneMin} من ${task.targetMinutes} دقيقة اليوم (${Math.round(doneMin/task.targetMinutes*100)}%)
+      ${subjectName(task.subjectId)?`· مادة ${esc(subjectName(task.subjectId))}`:''}<br>
+      الإيقاع: 50 دقيقة دراسة + 10 دقائق راحة محسوبة ضمن الساعة.</p>
+    <div class="timer-ring-wrap">
+      <svg width="210" height="210"><circle cx="105" cy="105" r="92" fill="none" stroke="var(--track)" stroke-width="13"/>
+      <circle id="timer-ring-fg" cx="105" cy="105" r="92" fill="none"
+        stroke="${mine && tm.phase==='break' ? '#f59e0b' : '#10b981'}" stroke-width="13" stroke-linecap="round"
+        stroke-dasharray="${C}" stroke-dashoffset="${C*(1-frac)}"/></svg>
+      <div class="timer-center"><b id="timer-big">${mine?fmtClock(timerRemainingMs()):'50:00'}</b>
+      <span>${mine ? (tm.phase==='break'?'راحة · لا هاتف، أرِح جسدك':`دراسة · الجولة ${tm.round}`) : 'جاهز للبدء'}</span></div>
+    </div>
+    <div class="sheet-actions">
+      ${mine
+        ? `<button class="btn btn-ghost" id="tm-stop">إنهاء وتسجيل</button>
+           <button class="btn btn-primary" id="tm-pause">${tm.paused?'استئناف':'إيقاف مؤقت'}</button>`
+        : `<button class="btn btn-primary" id="tm-start">${icon('play')}ابدأ 50 دقيقة دراسة</button>`}
+    </div>
+    <div class="field" style="margin-top:16px"><label>إضافة وقت يدويًا (دقائق درستها دون المؤقّت)</label>
+      <div class="settings-row">
+        <input id="tm-manual" type="number" min="1" placeholder="دقائق" style="flex:1;padding:11px 14px;border-radius:12px;border:1.5px solid var(--border);background:var(--input);color:var(--text);font-size:15px">
+        <button class="btn btn-ghost" id="tm-manual-add">إضافة</button>
+      </div></div>`);
+  const q = s => $sheet.querySelector(s);
+  if (q('#tm-start')) q('#tm-start').onclick = () => { startTimer(task, date); timerSheet(task, date); };
+  if (q('#tm-pause')) q('#tm-pause').onclick = () => { pauseResumeTimer(); timerSheet(task, date); };
+  if (q('#tm-stop')) q('#tm-stop').onclick = stopTimer;
+  q('#tm-manual-add').onclick = () => {
+    const v = parseInt(q('#tm-manual').value);
+    if (!v || v<1){ toast('اكتب عدد الدقائق'); return; }
+    creditMinutes(task, date, v); closeSheet(); render();
+    toast(`أُضيفت ${v} دقيقة إلى المهمة`);
+  };
+}
+
+/* ---------- backup ---------- */
+function exportBackup(){
+  const blob = new Blob([JSON.stringify(state, null, 2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `habit-tracker-backup-${today()}.json`;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+  toast('صُدّرت النسخة الاحتياطية');
+}
+function importBackup(file){
+  if (!file) return;
+  file.text().then(text=>{
+    const data = JSON.parse(text);
+    if (!data || data.version !== 1 || !Array.isArray(data.habits)) throw new Error('bad');
+    state = data; save(); view='home'; render();
+    toast('استُوردت النسخة الاحتياطية بنجاح');
+  }).catch(()=>toast('الملف ليس نسخة احتياطية صالحة'));
+}
+
+/* ---------- init ---------- */
+render();
+if (state.timer) armTimer();
+if ('serviceWorker' in navigator){
+  window.addEventListener('load', ()=> navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+/* hooks for automated testing */
+window.HT = { get state(){return state;}, tasksForDate, dayPct, dayRawPct, flameState,
+  today, render, creditMinutes };
