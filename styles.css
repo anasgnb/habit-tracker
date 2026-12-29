@@ -206,3 +206,9 @@ html[data-theme="light"] .flame-orb{background:linear-gradient(145deg,#fef3c7,#f
 button.week-day{background:none;border:none;font:inherit;color:inherit;cursor:pointer;padding:0;border-radius:10px}
 button.week-day:disabled{cursor:default;opacity:.55}
 button.week-day.viewing{outline:2px solid var(--green-2);outline-offset:2px}
+.sched-task{margin-bottom:9px}
+.sched-btn{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:var(--bg-2);border:1px solid var(--border);color:var(--muted);flex:0 0 auto}
+.sched-btn svg{width:19px;height:19px}
+.sched-btn:active{transform:scale(.94)}
+.sched-btn.danger{color:#ef4444}
+.sched-empty{padding:22px 14px}

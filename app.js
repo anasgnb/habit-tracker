@@ -296,14 +296,39 @@ function orderAfterPrayer(list, prayerId){
 /* Order for a future day's task: directly after the chosen prayer on
    that day, behind any day-only tasks already scheduled there, so
    tasks added one after another keep the order ans added them in. */
-function orderForFutureTask(date, prayerId){
-  const list = tasksForDate(date);
+function orderForFutureTask(date, prayerId, excludeId=null){
+  const list = tasksForDate(date).filter(x=>x.dayTaskId !== excludeId);
   if (!prayerId || prayerId === 'end')
     return orderBetween(list.length ? list[list.length-1].sortOrder : null, null);
   let i = list.findIndex(t=>t.isPrayer && t.prayerId === prayerId);
   if (i < 0) return orderBetween(list.length ? list[list.length-1].sortOrder : null, null);
   while (i+1 < list.length && list[i+1].isDayOnly) i++;
   return orderBetween(list[i].sortOrder, i+1 < list.length ? list[i+1].sortOrder : null);
+}
+/* Scheduled tasks: day-only tasks whose date is still ahead. They are
+   listed in their own section so ans can see, edit or delete them before
+   their day; they never touch any day's percentage before that day. */
+function scheduledTasks(){
+  const t = today();
+  return state.dayTasks
+    .filter(x=>x.date > t)
+    .slice()
+    .sort((a,b)=> a.date < b.date ? -1 : a.date > b.date ? 1 :
+      (a.sortOrder||0) - (b.sortOrder||0));
+}
+function scheduledPlacement(task){
+  if (task.slot === 'end') return 'آخر القائمة';
+  const inDay = tasksForDate(task.date).find(x=>x.dayTaskId===task.id);
+  const slot = inDay ? inDay.slot : task.slot;
+  const prayer = PRAYERS.find(pr=>pr.id===slot);
+  return prayer ? `بعد صلاة ${prayer.label}` : 'في أول القائمة';
+}
+function scheduledDateLabel(date){
+  const rel = date === addDays(today(),1) ? 'غدًا'
+    : date === addDays(today(),2) ? 'بعد غد' : null;
+  const full = new Intl.DateTimeFormat('ar',
+    {weekday:'long', day:'numeric', month:'long', year:'numeric'}).format(parseDate(date));
+  return rel ? `${rel} — ${full}` : full;
 }
 const minutesDone = (date,key) => (state.progress[date] && state.progress[date][key]) || 0;
 function taskFraction(task, date){
@@ -373,9 +398,9 @@ function flameState(){
 /* ---------- UI shell ---------- */
 let view = 'home';           // home | subjects | subject
 let openSubjectId = null;
-let flameOpen = false, defaultOpen = false, weekOpen = false, completedOpen = false;
-let viewDate = null;   // null = today; a past date = browsing/recording that day
-const viewedDate = () => (viewDate && viewDate < today()) ? viewDate : today();
+let flameOpen = false, defaultOpen = false, weekOpen = false, completedOpen = false, scheduledOpen = false;
+let viewDate = null;   // null = today; another date = browsing that day
+const viewedDate = () => viewDate || today();
 let pillHidden = false;      // session-only hide for the timer pill
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet-root');
@@ -435,7 +460,7 @@ function taskCard(task, date, opts={}){
   const progress = task.targetMinutes && !opts.noCheck
     ? `<div class="task-progress"><i style="width:${Math.min(100,frac*100)}%"></i></div>` : '';
   const context = opts.context || 'today';
-  const draggable = !task.isPrayer && !done;
+  const draggable = !task.isPrayer && !done && !opts.future;
   return `<div class="task ${done?'done':''} ${opts.next?'next':''} ${task.isPrayer?'prayer':''}"
       data-key="${task.key}" data-context="${context}">
     ${draggable
@@ -447,7 +472,8 @@ function taskCard(task, date, opts={}){
       ${sub?`<div class="task-sub">${sub}</div>`:''}${progress}
     </button>
     ${opts.noCheck?'':`<button class="check" data-act="toggle" data-key="${task.key}" data-context="${context}" aria-label="إتمام">${icon('check')}</button>`}
-    <button class="dots-btn" data-act="menu" data-key="${task.key}" data-context="${context}" aria-label="خيارات">${icon('more')}</button>
+    ${opts.future && !task.isDayOnly ? '<span class="drag-spacer"></span>'
+      : `<button class="dots-btn" data-act="menu" data-key="${task.key}" data-context="${context}" aria-label="خيارات">${icon('more')}</button>`}
   </div>`;
 }
 
@@ -471,6 +497,10 @@ function renderHome(){
   const t = viewedDate();
   const isToday = t === today();
   const isYesterday = t === addDays(today(), -1);
+  const isTomorrow = t === addDays(today(), 1);
+  const isFuture = t > today();
+  const dayWord = isToday ? 'اليوم' : isYesterday ? 'البارحة'
+    : isTomorrow ? 'غدًا' : isFuture ? 'يوم قادم' : 'يوم فات';
   const tasks = tasksForDate(t);
   const pct = Math.round(dayPct(t));
   const doneCount = tasks.filter(x=>taskDone(x,t)).length;
@@ -480,7 +510,9 @@ function renderHome(){
   const fl = flameState();
   const dateLabel = new Intl.DateTimeFormat('ar', {weekday:'long', day:'numeric', month:'long', year:'numeric'}).format(parseDate(t));
   const C = 2*Math.PI*44;
-  const heroMsg = !isToday
+  const heroMsg = isFuture
+    ? 'راك تشوف في يوم قادم: مهامك المجدولة في مكانها، والتعليم يبدأ في يومها'
+    : !isToday
     ? (pct >= 70 ? 'هذا اليوم فوق 70%، يُحسب في شعلتك 🔥'
       : 'سجّل واش درت في هذا اليوم، والشعلة تتحسب من جديد')
     : pct >= 70 ? 'تجاوزت 70%، الشعلة مشتعلة 🔥 واصل!'
@@ -500,20 +532,34 @@ function renderHome(){
       <button id="completed-toggle">${icon('check')}المنجزة (${doneTasks.length})
         <span class="chev">${icon('chevron-down')}</span></button>
       ${completedOpen ? `<div class="completed-body">${
-        doneTasks.map(x=>taskCard(x,t)).join('')}</div>` : ''}
+        doneTasks.map(x=>taskCard(x,t,{future:isFuture,noCheck:isFuture})).join('')}</div>` : ''}
     </section>`;
   }
   if (!tasks.length)
-    listHtml += `<div class="empty">${icon('list')}<br>${isToday?'لا مهام اليوم بعد.<br>أضف مهمة من الزر بالأعلى.':'لا مهام مسجلة في هذا اليوم.'}</div>`;
+    listHtml += `<div class="empty">${icon('list')}<br>${isToday?'لا مهام اليوم بعد.<br>أضف مهمة من الزر بالأعلى.':isFuture?'لا مهام في هذا اليوم القادم بعد.':'لا مهام مسجلة في هذا اليوم.'}</div>`;
   else if (!openTasks.length)
     listHtml += `<div class="empty">${icon('sparkles')}<br>${isToday?'أكملت كل مهام اليوم، أحسنت 🎉':'أكملت كل مهام هذا اليوم 🎉'}</div>`;
   listHtml += `<div class="task-list" id="today-list">${
-    openTasks.map(x=>taskCard(x,t,{next:isToday && nextTask && x.key===nextTask.key})).join('')}</div>`;
+    openTasks.map(x=>taskCard(x,t,{next:isToday && nextTask && x.key===nextTask.key,future:isFuture,noCheck:isFuture})).join('')}</div>`;
 
   // default list, as it will stand tomorrow
   const defaults = defaultTasks();
   const defaultHtml = `<div class="task-list" id="default-list">${
     defaults.map(h=>taskCard(h, t, {noCheck:true, context:'default'})).join('')}</div>`;
+
+  // scheduled future tasks, soonest first
+  const scheduled = scheduledTasks();
+  const scheduledHtml = scheduled.length ? scheduled.map(x=>`
+    <div class="task sched-task" data-sched-id="${x.id}">
+      <div class="task-ico" style="background:${x.color}">${icon(x.icon)}</div>
+      <div class="task-main">
+        <div class="task-title">${esc(x.title)}</div>
+        <div class="task-sub">${scheduledDateLabel(x.date)} · ${scheduledPlacement(x)}${x.targetMinutes?` · دراسة ${x.targetMinutes} دقيقة`:''}</div>
+      </div>
+      <button class="sched-btn" data-sched-edit="${x.id}" aria-label="تعديل ${esc(x.title)}">${icon('edit')}</button>
+      <button class="sched-btn danger" data-sched-delete="${x.id}" aria-label="حذف ${esc(x.title)}">${icon('trash')}</button>
+    </div>`).join('')
+    : `<div class="empty sched-empty">${icon('calendar')}<br>لا مهام مجدولة بعد.<br>أضف مهمة ليوم قادم من زر «ليوم آخر» وستظهر هنا حتى يجي يومها.</div>`;
 
   // weekly evaluation Sat–Fri
   const dow = new Date().getDay();               // 0 Sun .. 6 Sat
@@ -527,7 +573,7 @@ function renderHome(){
     const d = addDays(weekStart,i);
     const p = d > realToday ? 0 : Math.round(dayPct(d));
     if (d <= realToday) weekSum += p;
-    weekHtml += `<button class="week-day ${d===t?'viewing':''}" ${d>realToday?'disabled':`data-goto-day="${d}"`} aria-label="افتح يوم ${dayNames[i]}"><b>${d>realToday?'—':p+'%'}</b>
+    weekHtml += `<button class="week-day ${d===t?'viewing':''}" data-goto-day="${d}" aria-label="افتح يوم ${dayNames[i]}"><b>${d>realToday?'—':p+'%'}</b>
       <div class="bar ${p>=70?'qual':''}" style="height:${Math.max(5,p)}%"><i style="height:100%"></i></div>
       <span>${dayNames[i]}</span></button>`;
   }
@@ -535,7 +581,7 @@ function renderHome(){
 
   $app.innerHTML = `
     <div class="topbar">
-      <div><h1>مهامي اليومية</h1><div class="date">${isToday?'اليوم':isYesterday?'البارحة':'يوم فات'} — ${dateLabel}</div></div>
+      <div><h1>مهامي اليومية</h1><div class="date">${dayWord} — ${dateLabel}</div></div>
       <button class="icon-btn" id="theme-btn" aria-label="الوضع الفاتح/الداكن">${icon(state.theme==='dark'?'sun-mode':'moon')}</button>
     </div>
     <div class="day-nav">
@@ -543,18 +589,20 @@ function renderHome(){
       ${isToday
         ? `<span class="day-nav-label">راك في اليوم</span>`
         : `<button class="day-nav-today" id="day-today">ارجع لليوم</button>`}
-      <button class="day-nav-btn" id="day-next" ${isToday?'disabled':''} aria-label="اليوم الذي بعده">اللي بعدو${icon('chevron-left')}</button>
+      <button class="day-nav-btn" id="day-next" aria-label="اليوم الذي بعده">اللي بعدو${icon('chevron-left')}</button>
     </div>
-    ${isToday?'':`<p class="hint past-hint">راك تشوف في ${isYesterday?'البارحة':'يوم فات'}. علّم واش درت فعلًا، ونسبة اليوم والشعلة يتحسبو من جديد وحدهم.</p>`}
+    ${isToday?'':isFuture?`<p class="hint past-hint">راك في ${isTomorrow?'غدًا':'يوم قادم'}. هذه معاينة: التعليم والسحب ما يخدموش حتى يجي اليوم، بصح تقدر تعدّل ولا تحذف مهمة مجدولة من نقاطها، وتزيد مهمة لهذا اليوم.</p>`
+      :`<p class="hint past-hint">راك تشوف في ${isYesterday?'البارحة':'يوم فات'}. علّم واش درت فعلًا، ونسبة اليوم والشعلة يتحسبو من جديد وحدهم.</p>`}
     <section class="hero">
       <div class="ring-wrap">
         <svg width="104" height="104"><circle class="ring-bg" cx="52" cy="52" r="44"/>
         <circle class="ring-fg" cx="52" cy="52" r="44" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(100,pct)/100)}"/></svg>
-        <div class="ring-center"><b>${pct}%</b><span>${isToday?'إنجاز اليوم':isYesterday?'إنجاز البارحة':'إنجاز هذا اليوم'}</span></div>
+        <div class="ring-center"><b>${isFuture?'—':pct+'%'}</b><span>${isToday?'إنجاز اليوم':isYesterday?'إنجاز البارحة':isFuture?'يوم قادم':'إنجاز هذا اليوم'}</span></div>
       </div>
       <div class="hero-info">
         <div class="msg">${heroMsg}</div>
-        <div class="sub">أنجزت ${doneCount} من ${tasks.length} مهام ${isToday?'اليوم':'هذا اليوم'}${isToday&&nextTask?`<br>التالي: ${esc(nextTask.title)}`:''}</div>
+        <div class="sub">${isFuture?`عندك ${tasks.length} مهام في هذا اليوم، منها ${scheduled.length} مجدولة لأيام قادمة كامل`
+          :`أنجزت ${doneCount} من ${tasks.length} مهام ${isToday?'اليوم':'هذا اليوم'}`}${isToday&&nextTask?`<br>التالي: ${esc(nextTask.title)}`:''}</div>
       </div>
     </section>
     <section class="flame-card">
@@ -572,12 +620,19 @@ function renderHome(){
           `<div class="level-chip ${i===fl.level?'current':i<fl.level?'done':''}">${l}</div>`).join('')}</div>
       </div>`:''}
     </section>
-    <div class="section-head"><h2>${isToday?'مهام اليوم':isYesterday?'مهام البارحة':'مهام هذا اليوم'} — ${pct}%</h2>
+    <div class="section-head"><h2>${isToday?'مهام اليوم':isYesterday?'مهام البارحة':isTomorrow?'مهام غدًا':isFuture?'مهام هذا اليوم القادم':'مهام هذا اليوم'}${isFuture?'':' — '+pct+'%'}</h2>
       <div class="add-btns">
-        ${isToday?`<button class="btn btn-ghost" id="add-future">${icon('calendar')}ليوم آخر</button>`:''}
+        ${isToday||isFuture?`<button class="btn btn-ghost" id="add-future">${icon('calendar')}ليوم آخر</button>`:''}
         <button class="btn btn-primary" id="add-today">${icon('plus')}${isToday?'مهمة لليوم فقط':'مهمة لهذا اليوم'}</button>
       </div></div>
     ${listHtml}
+    <section class="collapse ${scheduledOpen?'open':''}">
+      <button id="scheduled-toggle">${icon('calendar')}المهام المجدولة (${scheduled.length})<span class="chev">${icon('chevron-down')}</span></button>
+      <div class="collapse-body">
+        <p class="hint">مهامك ليوم قادم. ما تظهرش في قائمة يومها قبل ما يجي، وما تنقّصش نسبة أي يوم قبلو. من هنا تقدر تعدّلها، تبدّل تاريخها، ولا تحذفها.</p>
+        ${scheduledHtml}
+      </div>
+    </section>
     <section class="collapse ${weekOpen?'open':''}">
       <button id="week-toggle">${icon('calendar')}تقييم الأسبوع<span class="chev">${icon('chevron-down')}</span></button>
       <div class="collapse-body">${weekHtml}</div>
@@ -607,17 +662,25 @@ function renderHome(){
     state.theme = state.theme === 'dark' ? 'light' : 'dark'; save(); render();
   };
   document.getElementById('flame-toggle').onclick = () => { flameOpen = !flameOpen; render(); };
+  document.getElementById('scheduled-toggle').onclick = () => { scheduledOpen = !scheduledOpen; render(); };
+  $app.querySelectorAll('[data-sched-edit]').forEach(b=>b.onclick=()=>{
+    editScheduledTask(b.dataset.schedEdit);
+  });
+  $app.querySelectorAll('[data-sched-delete]').forEach(b=>b.onclick=()=>{
+    const x = state.dayTasks.find(d=>d.id===b.dataset.schedDelete);
+    if (x) deleteScheduledTask(x);
+  });
   document.getElementById('week-toggle').onclick = () => { weekOpen = !weekOpen; render(); };
   document.getElementById('default-toggle').onclick = () => { defaultOpen = !defaultOpen; render(); };
   const completedToggle = document.getElementById('completed-toggle');
   if (completedToggle) completedToggle.onclick = () => { completedOpen = !completedOpen; render(); };
-  document.getElementById('day-prev').onclick = () => { viewDate = addDays(t,-1); completedOpen = false; render(); window.scrollTo({top:0}); };
+  document.getElementById('day-prev').onclick = () => { const pv = addDays(t,-1); viewDate = pv === today() ? null : pv; completedOpen = false; render(); window.scrollTo({top:0}); };
   const dayNext = document.getElementById('day-next');
-  if (dayNext) dayNext.onclick = () => { const n = addDays(t,1); viewDate = n >= today() ? null : n; completedOpen = false; render(); window.scrollTo({top:0}); };
+  if (dayNext) dayNext.onclick = () => { const n = addDays(t,1); viewDate = n === today() ? null : n; completedOpen = false; render(); window.scrollTo({top:0}); };
   const dayToday = document.getElementById('day-today');
   if (dayToday) dayToday.onclick = () => { viewDate = null; completedOpen = false; render(); window.scrollTo({top:0}); };
   $app.querySelectorAll('[data-goto-day]').forEach(b=>b.onclick=()=>{
-    viewDate = b.dataset.gotoDay >= today() ? null : b.dataset.gotoDay;
+    viewDate = b.dataset.gotoDay === today() ? null : b.dataset.gotoDay;
     completedOpen = false; render(); window.scrollTo({top:0});
   });
   document.getElementById('add-today').onclick = () => taskForm({scope:'today', date:t});
@@ -649,6 +712,14 @@ function bindTaskButtons(date){
       const context = el.dataset.context || 'today';
       const task = findTask(el.dataset.key, context, date);
       if (!task) return;
+      if (context === 'today' && date > today()){
+        /* Future day preview: no checking/timer/dragging before the day
+           comes (that would corrupt percentages and the flame). A
+           scheduled task can still be edited/deleted, exactly as in the
+           scheduled section. */
+        if (task.dayTaskId) scheduledTaskMenu(task.dayTaskId);
+        return;
+      }
       if (el.dataset.act === 'toggle') toggleTask(task, date);
       else if (el.dataset.act === 'menu') taskMenu(task, date, context);
       else if (el.dataset.act === 'open'){
@@ -657,7 +728,7 @@ function bindTaskButtons(date){
       }
     };
   });
-  bindDrag(document.getElementById('today-list'), 'today', date);
+  if (date <= today()) bindDrag(document.getElementById('today-list'), 'today', date);
   bindDrag(document.getElementById('default-list'), 'default', date);
 }
 function toggleTask(task, date){
@@ -866,22 +937,32 @@ function taskForm({scope, existing=null, context=null, date=null}){
   // day = today only, edit in the default list = from tomorrow.
   const isEdit = !!existing;
   const editContext = context || scope;
+  const isScheduledEdit = isEdit && scope === 'future';
+  const scheduledOrig = isScheduledEdit
+    ? state.dayTasks.find(x=>x.id===existing.dayTaskId) : null;
+  const origPlacement = scheduledOrig
+    ? (scheduledOrig.slot === 'end' || PRAYERS.some(p=>p.id===scheduledOrig.slot)
+        ? scheduledOrig.slot
+        : (tasksForDate(scheduledOrig.date).find(x=>x.dayTaskId===scheduledOrig.id)?.slot || 'end'))
+    : null;
   const openTasks = tasksForDate(dayDate).filter(x=>!taskDone(x, dayDate));
   const nextPrayer = openTasks.find(x=>x.isPrayer);
   const draft = {
     title: existing?.title || '',
     icon: existing?.icon || 'star',
     color: existing?.color || COLORS[0],
-    afterPrayer: scope === 'future' ? 'fajr' : nextPrayer ? nextPrayer.prayerId : 'isha',
+    afterPrayer: isScheduledEdit ? origPlacement : scope === 'future' ? 'fajr' : nextPrayer ? nextPrayer.prayerId : 'isha',
     timed: !!existing?.targetMinutes,
     target: existing?.targetMinutes || 60,
     subjectId: existing?.subjectId || ''
   };
-  const heading = isEdit ? 'تعديل المهمة'
+  const heading = isScheduledEdit ? 'تعديل المهمة المجدولة' : isEdit ? 'تعديل المهمة'
     : scope === 'future' ? 'مهمة ليوم آخر'
     : scope === 'today' ? (dayIsToday ? 'مهمة جديدة اليوم فقط' : 'مهمة جديدة لهذا اليوم فقط')
     : 'مهمة جديدة في القائمة الافتراضية';
-  const hint = isEdit
+  const hint = isScheduledEdit
+    ? 'بدّل الاسم أو اليوم أو بعد أي صلاة تتحط. تبقى ليومها فقط: ما تظهرش قبلو، وما تدخلش قائمتك الافتراضية.'
+    : isEdit
     ? (editContext === 'default'
         ? 'تعديلك هنا يبدأ من غدٍ، واليوم لا يتغيّر. لتغيير مكانها اسحبها في القائمة الافتراضية.'
         : dayIsToday ? 'تعديلك هنا لليوم فقط، والقائمة الافتراضية لا تُمسّ. لتغيير مكانها اسحبها في قائمة اليوم.'
@@ -890,10 +971,10 @@ function taskForm({scope, existing=null, context=null, date=null}){
     : scope === 'today' ? (dayIsToday ? 'تُضاف اليوم فقط، ولن تدخل قائمتك الافتراضية.' : 'تُضاف لهذا اليوم فقط، ولن تدخل قائمتك الافتراضية.')
     : 'تُضاف إلى قائمتك الافتراضية وتبدأ من غدٍ، واليوم لا يتغيّر.';
   const tomorrow = addDays(today(), 1);
-  const dateField = scope === 'future' && !isEdit ? `
+  const dateField = scope === 'future' && (!isEdit || isScheduledEdit) ? `
     <div class="field"><label>في أي يوم؟</label>
-      <input id="f-date" type="date" value="${tomorrow}" min="${tomorrow}"></div>` : '';
-  const placement = isEdit ? '' : `
+      <input id="f-date" type="date" value="${isScheduledEdit ? scheduledOrig.date : tomorrow}" min="${tomorrow}"></div>` : '';
+  const placement = isEdit && !isScheduledEdit ? '' : `
     <div class="field"><label>تتحط بعد أي صلاة؟</label>
       <div class="prayer-pick" id="f-after">
         ${PRAYERS.map(pr=>`<button data-v="${pr.id}" class="${draft.afterPrayer===pr.id?'on':''}">${icon(pr.icon)}بعد ${pr.label}</button>`).join('')}
@@ -960,7 +1041,30 @@ function taskForm({scope, existing=null, context=null, date=null}){
         : draft.timed ? Math.max(5, parseInt(q('#f-target').value)||60) : null,
       subjectId: !existing?.isPrayer && draft.timed ? (q('#f-subject').value || null) : null
     };
-    if (isEdit){
+    if (isScheduledEdit){
+      const chosen = q('#f-date').value;
+      if (!chosen || chosen <= today()){ toast('اختر يومًا قادمًا من التقويم'); return; }
+      const x = state.dayTasks.find(d=>d.id===existing.dayTaskId);
+      if (!x){ closeSheet(); render(); return; }
+      const moved = chosen !== x.date || draft.afterPrayer !== origPlacement;
+      if (chosen !== x.date){
+        const key = 'd:'+x.id;
+        if (state.completions[x.date]?.includes(key)){
+          state.completions[x.date] = state.completions[x.date].filter(k=>k!==key);
+          state.completions[chosen] = [...new Set([...(state.completions[chosen]||[]), key])];
+        }
+        if (state.progress[x.date]?.[key] != null){
+          state.progress[chosen] = state.progress[chosen] || {};
+          state.progress[chosen][key] = state.progress[x.date][key];
+          delete state.progress[x.date][key];
+        }
+      }
+      Object.assign(x, data, {date:chosen, slot:draft.afterPrayer});
+      if (moved) x.sortOrder = orderForFutureTask(chosen, draft.afterPrayer, x.id);
+      const prayer = PRAYERS.find(pr=>pr.id===draft.afterPrayer);
+      toast('حُفظ تعديل المهمة المجدولة',
+        `${scheduledDateLabel(chosen)} · ${prayer ? 'بعد صلاة '+prayer.label : 'آخر القائمة'}`);
+    } else if (isEdit){
       if (existing.dayTaskId){
         Object.assign(state.dayTasks.find(x=>x.id===existing.dayTaskId), data);
         toast('حُفظ التعديل');
@@ -1004,6 +1108,42 @@ function taskForm({scope, existing=null, context=null, date=null}){
   };
 }
 
+function editScheduledTask(id){
+  const x = state.dayTasks.find(d=>d.id===id);
+  if (!x) return;
+  taskForm({scope:'future', context:'scheduled', date:x.date,
+    existing:{key:'d:'+x.id, dayTaskId:x.id, title:x.title, icon:x.icon,
+      color:x.color, slot:x.slot, date:x.date, targetMinutes:x.targetMinutes,
+      subjectId:x.subjectId, isDayOnly:true, isPrayer:false}});
+}
+function scheduledTaskMenu(id){
+  const x = state.dayTasks.find(d=>d.id===id);
+  if (!x) return;
+  openSheet(`<h3>${esc(x.title)}</h3>
+    <p class="hint">مهمة مجدولة ليوم ${scheduledDateLabel(x.date)}، ${scheduledPlacement(x)}. التعليم يبدأ في يومها.</p>
+    <button class="menu-item" data-sched-menu="edit">${icon('edit')}تعديل المهمة المجدولة</button>
+    <button class="menu-item danger" data-sched-menu="delete">${icon('trash')}حذف هذه المهمة</button>`);
+  $sheet.querySelectorAll('[data-sched-menu]').forEach(b=>b.onclick=()=>{
+    if (b.dataset.schedMenu === 'edit') editScheduledTask(id);
+    else deleteScheduledTask(x);
+  });
+}
+function deleteScheduledTask(x){
+  openSheet(`<h3>حذف «${esc(x.title)}»؟</h3>
+    <p class="hint">هي مجدولة ليوم ${scheduledDateLabel(x.date)}، ${scheduledPlacement(x)}. إذا حذفتها ما تظهرش في يومها.</p>
+    <div class="sheet-actions"><button class="btn btn-ghost" id="sd-cancel">إلغاء</button>
+    <button class="btn btn-danger" id="sd-yes">نعم، احذفها</button></div>`);
+  $sheet.querySelector('#sd-cancel').onclick = closeSheet;
+  $sheet.querySelector('#sd-yes').onclick = () => {
+    const i = state.dayTasks.findIndex(d=>d.id===x.id);
+    const removed = i >= 0 ? state.dayTasks.splice(i,1)[0] : null;
+    save(); closeSheet(); render();
+    toast('حُذفت المهمة المجدولة', null, 'تراجع', ()=>{
+      if (removed) state.dayTasks.splice(Math.min(i, state.dayTasks.length), 0, removed);
+      save(); render();
+    });
+  };
+}
 function taskMenu(task, date, context='today'){
   const items = [];
   if (context === 'today' && task.targetMinutes)
@@ -1461,4 +1601,4 @@ if ('serviceWorker' in navigator){
 }
 /* hooks for automated testing */
 window.HT = { get state(){return state;}, tasksForDate, defaultTasks, dayPct, dayRawPct,
-  flameState, today, defaultDate, render, creditMinutes, migrateState };
+  flameState, today, defaultDate, render, creditMinutes, migrateState, scheduledTasks };
