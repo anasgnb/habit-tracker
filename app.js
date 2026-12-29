@@ -51,7 +51,8 @@ const P = {
   'sun-mode':'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   'arrow-up':'<path d="M12 19V5M6 11l6-6 6 6"/>',
   'arrow-down':'<path d="M12 5v14M6 13l6 6 6-6"/>',
-  'x':'<path d="M6 6l12 12M18 6L6 18"/>'
+  'x':'<path d="M6 6l12 12M18 6L6 18"/>',
+  'grip':'<circle cx="9" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.5" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.5" fill="currentColor" stroke="none"/>'
 };
 const icon = (name, size) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${size?`width="${size}" height="${size}"`:''} aria-hidden="true">${P[name]||P.star}</svg>`;
@@ -66,6 +67,13 @@ const SLOTS = [
   {id:'isha', label:'بعد صلاة العشاء', icon:'moon'},
   {id:'none', label:'بدون وقت محدد', icon:'clock'}
 ];
+const PRAYERS = [
+  {id:'fajr', label:'الفجر', icon:'sunrise'},
+  {id:'dhuhr', label:'الظهر', icon:'sun'},
+  {id:'asr', label:'العصر', icon:'cloud-sun'},
+  {id:'maghrib', label:'المغرب', icon:'sunset'},
+  {id:'isha', label:'العشاء', icon:'moon'}
+];
 const LEVELS = ['مبتدئ','مداوم','مجتهد','متقن'];
 const STORE_KEY = 'habitTrackerPWA.v1';
 
@@ -78,7 +86,19 @@ const addDays = (s, n) => { const d = parseDate(s); d.setDate(d.getDate()+n); re
 const uid = () => Math.random().toString(36).slice(2,10) + Date.now().toString(36).slice(-4);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-/* ---------- state ---------- */
+/* ---------- state ----------
+   One single list. The prayers are tasks in the list and act as time
+   markers; there are no prayer-section headers.
+
+   ans's rules (2026-12-29):
+   - Editing in the day (remove, drag, edit) applies to that day only and
+     never touches the default list; tomorrow the task is back as default.
+   - Editing the default list (add, edit, delete, drag) applies to all
+     days but starts tomorrow, never today.
+   Default habits therefore carry dated versions: the version effective
+   today drives today's list, and a version starting tomorrow carries any
+   default edit made today. Day-only changes live in removed / dayOrder /
+   dayEdits, keyed by date. */
 /* ans's own default list, exactly as he set it (2026-12-26 screenshots). */
 const DEFAULT_LIST = [
   ['صلاة الفجر','sunrise','#0e7a5f','fajr','prayer'],
@@ -96,23 +116,64 @@ const DEFAULT_LIST = [
   ['صلاة العشاء','moon','#4f46e5','isha','prayer'],
   ['التكرار','users','#7c3aed','isha','task']
 ];
+const defaultDate = () => addDays(today(), 1);
+function makeHabit({title, icon:ic, color, slot, kind, targetMinutes=null, subjectId=null, sortOrder=0, from}){
+  const h = {id:uid(), title, icon:ic, color, slot, kind,
+    prayerId: kind==='prayer' ? slot : null,
+    targetMinutes, subjectId, daysMask:127, sortOrder, createdDate:from,
+    versions:[{from, to:null, title, icon:ic, color, slot,
+      targetMinutes, subjectId, sortOrder}]};
+  return h;
+}
 function seedState(){
   const t = today();
   return {
-    version:1, theme:'dark', flameStart:t,
-    habits: DEFAULT_LIST.map(([title,ic,color,slot,kind],i)=>({
-      id:uid()+i, title, icon:ic, color, slot, kind,
-      targetMinutes:null, subjectId:null, daysMask:127, sortOrder:i*10, createdDate:t
-    })),
-    dayTasks:[], removed:{}, completions:{}, progress:{},
+    version:2, theme:'dark', flameStart:t, defaultListApplied:true,
+    habits: DEFAULT_LIST.map(([title,ic,color,slot,kind],i)=>
+      makeHabit({title, icon:ic, color, slot, kind, sortOrder:i*10, from:t})),
+    dayTasks:[], removed:{}, dayOrder:{}, dayEdits:{},
+    completions:{}, progress:{},
     subjects:[], bank:0, bankApplied:{}, finalized:{}, timer:null
   };
+}
+/* Migrate a v1 state (or an imported old backup) in place, keeping every
+   task, completion, subject and minute exactly as it was. */
+function migrateState(data){
+  if (!data || !Array.isArray(data.habits)) return seedState();
+  const st = data;
+  st.version = 2;
+  st.theme = st.theme || 'dark';
+  st.flameStart = st.flameStart || today();
+  st.dayTasks = st.dayTasks || [];
+  st.removed = st.removed || {};
+  st.dayOrder = st.dayOrder || {};
+  st.dayEdits = st.dayEdits || {};
+  st.completions = st.completions || {};
+  st.progress = st.progress || {};
+  st.subjects = st.subjects || [];
+  st.bank = st.bank || 0;
+  st.bankApplied = st.bankApplied || {};
+  st.finalized = st.finalized || {};
+  if (!('timer' in st)) st.timer = null;
+  st.habits.forEach((h,i)=>{
+    if (h.kind === 'prayer' && !h.prayerId) h.prayerId = h.slot;
+    if (!Array.isArray(h.versions) || !h.versions.length){
+      h.versions = [{from:h.createdDate || st.flameStart || '2000-01-01', to:null,
+        title:h.title, icon:h.icon, color:h.color, slot:h.slot || 'none',
+        targetMinutes:h.targetMinutes ?? null, subjectId:h.subjectId ?? null,
+        sortOrder: typeof h.sortOrder === 'number' ? h.sortOrder : i*10}];
+    }
+    h.versions.sort((a,b)=> a.from < b.from ? -1 : a.from > b.from ? 1 : 0);
+  });
+  st.dayTasks.forEach((t,i)=>{
+    if (typeof t.sortOrder !== 'number') t.sortOrder = 1000 + i*10;
+  });
+  return st;
 }
 let state;
 try {
   const raw = localStorage.getItem(STORE_KEY);
-  state = raw ? JSON.parse(raw) : seedState();
-  if (!state || state.version !== 1 || !Array.isArray(state.habits)) state = seedState();
+  state = raw ? migrateState(JSON.parse(raw)) : seedState();
 } catch(e){ state = seedState(); }
 /* One-time: put ans's full default list in place, adding only the entries
    that are missing (matched by title + slot) and keeping every existing
@@ -123,36 +184,112 @@ try {
   const t = today();
   DEFAULT_LIST.forEach(([title,ic,color,slot,kind],i)=>{
     const existing = state.habits.find(h=>h.title===title && h.slot===slot);
-    if (existing){ if (kind==='prayer') existing.sortOrder = i*10; return; }
-    state.habits.push({id:uid()+i, title, icon:ic, color, slot, kind,
-      targetMinutes:null, subjectId:null, daysMask:127, sortOrder:i*10, createdDate:t});
+    if (existing) return;
+    state.habits.push(makeHabit({title, icon:ic, color, slot, kind, sortOrder:i*10, from:t}));
   });
   state.defaultListApplied = true;
 })();
 const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch(e){} };
 save();
 
+/* ---------- habit versions ---------- */
+function versionAt(h, date){
+  let found = null;
+  for (const v of h.versions){
+    if (v.from <= date && (!v.to || date < v.to)) found = v;
+  }
+  return found;
+}
+const latestVersion = h => h.versions[h.versions.length-1];
+/* The version a default-list edit writes to: effective tomorrow, so today
+   is never changed by a default edit. */
+function tomorrowVersion(h){
+  const eff = defaultDate();
+  const current = versionAt(h, eff);
+  if (current && current.from === eff) return current;
+  const base = current || latestVersion(h);
+  const v = {...base, from:eff, to:null};
+  if (current) current.to = eff;
+  h.versions.push(v);
+  h.versions.sort((a,b)=> a.from < b.from ? -1 : a.from > b.from ? 1 : 0);
+  return v;
+}
+function syncHabitTop(h){
+  const v = latestVersion(h);
+  Object.assign(h, {title:v.title, icon:v.icon, color:v.color, slot:v.slot,
+    targetMinutes:v.targetMinutes, subjectId:v.subjectId, sortOrder:v.sortOrder});
+}
+const habitGoneOn = (h, date) => !!(h.deletedFrom && date >= h.deletedFrom);
+
 /* ---------- day model ---------- */
+function taskFromHabit(h, date, {forDefault=false}={}){
+  if (habitGoneOn(h, date)) return null;
+  const v = versionAt(h, date);
+  if (!v) return null;
+  const edit = forDefault ? null : (state.dayEdits[date] || {})[h.id];
+  const dayOrder = forDefault ? null : (state.dayOrder[date] || {})['h:'+h.id];
+  return {key:'h:'+h.id, habitId:h.id, prayerId:h.prayerId || null,
+    title: edit?.title ?? v.title, icon: edit?.icon ?? v.icon,
+    color: edit?.color ?? v.color, slot: v.slot, kind: h.kind,
+    targetMinutes: edit && 'targetMinutes' in edit ? edit.targetMinutes : v.targetMinutes,
+    subjectId: edit && 'subjectId' in edit ? edit.subjectId : v.subjectId,
+    sortOrder: typeof dayOrder === 'number' ? dayOrder : v.sortOrder,
+    isPrayer: h.kind==='prayer', isDayOnly:false};
+}
+function sortTasks(list){
+  const sorted = list.slice().sort((a,b)=>
+    a.sortOrder - b.sortOrder ||
+    (a.isPrayer === b.isPrayer ? 0 : a.isPrayer ? -1 : 1));
+  /* A task's prayer slot is simply the last prayer above it in the list. */
+  let slot = 'none';
+  for (const t of sorted){
+    if (t.isPrayer) slot = t.prayerId || t.slot;
+    t.slot = slot;
+  }
+  return sorted;
+}
 function tasksForDate(date){
   const dow = parseDate(date).getDay(); // 0 Sun
   const removed = new Set(state.removed[date] || []);
   const list = [];
   for (const h of state.habits){
-    if (h.createdDate > date) continue;
     if (!(h.daysMask & (1 << dow))) continue;
     if (removed.has(h.id)) continue;
-    list.push({key:'h:'+h.id, habitId:h.id, title:h.title, icon:h.icon, color:h.color,
-      slot:h.slot, kind:h.kind, targetMinutes:h.targetMinutes, subjectId:h.subjectId,
-      sortOrder:h.sortOrder, isPrayer:h.kind==='prayer', isDayOnly:false});
+    const t = taskFromHabit(h, date);
+    if (t) list.push(t);
   }
   for (const t of state.dayTasks){
     if (t.date !== date) continue;
-    list.push({key:'d:'+t.id, dayTaskId:t.id, title:t.title, icon:t.icon, color:t.color,
-      slot:t.slot, kind:'task', targetMinutes:t.targetMinutes, subjectId:t.subjectId,
+    list.push({key:'d:'+t.id, dayTaskId:t.id, prayerId:null, title:t.title,
+      icon:t.icon, color:t.color, slot:t.slot, kind:'task',
+      targetMinutes:t.targetMinutes, subjectId:t.subjectId,
       sortOrder:t.sortOrder, isPrayer:false, isDayOnly:true});
   }
-  const slotIdx = id => Math.max(0, SLOTS.findIndex(s=>s.id===id));
-  return list.sort((a,b)=> slotIdx(a.slot)-slotIdx(b.slot) || a.sortOrder-b.sortOrder);
+  return sortTasks(list);
+}
+/* The default list as it will stand tomorrow: what the default-list
+   section shows and edits. */
+function defaultTasks(){
+  const date = defaultDate();
+  const list = [];
+  for (const h of state.habits){
+    const t = taskFromHabit(h, date, {forDefault:true});
+    if (t) list.push(t);
+  }
+  return sortTasks(list);
+}
+const orderBetween = (prev, next) =>
+  prev == null && next == null ? 0 :
+  prev == null ? next - 10 :
+  next == null ? prev + 10 :
+  prev + (next - prev) / 2;
+/* Order value that puts a new task directly after the chosen prayer. */
+function orderAfterPrayer(list, prayerId){
+  if (!prayerId || prayerId === 'end')
+    return orderBetween(list.length ? list[list.length-1].sortOrder : null, null);
+  const i = list.findIndex(t=>t.isPrayer && t.prayerId === prayerId);
+  if (i < 0) return orderBetween(list.length ? list[list.length-1].sortOrder : null, null);
+  return orderBetween(list[i].sortOrder, i+1 < list.length ? list[i+1].sortOrder : null);
 }
 const minutesDone = (date,key) => (state.progress[date] && state.progress[date][key]) || 0;
 function taskFraction(task, date){
@@ -217,17 +354,21 @@ function flameState(){
 /* ---------- UI shell ---------- */
 let view = 'home';           // home | subjects | subject
 let openSubjectId = null;
-let flameOpen = false, defaultOpen = false, weekOpen = false;
+let flameOpen = false, defaultOpen = false, weekOpen = false, completedOpen = false;
 let pillHidden = false;      // session-only hide for the timer pill
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet-root');
 
-function toast(msg, sub){
+function toast(msg, sub, actionLabel, actionFn){
   const el = document.createElement('div');
   el.className = 'toast';
-  el.innerHTML = esc(msg) + (sub ? `<small>${esc(sub)}</small>` : '');
+  el.innerHTML = esc(msg) + (sub ? `<small>${esc(sub)}</small>` : '') +
+    (actionLabel ? `<button class="toast-action">${esc(actionLabel)}</button>` : '');
   document.getElementById('toast-root').appendChild(el);
-  setTimeout(()=>el.remove(), 4200);
+  const timer = setTimeout(()=>el.remove(), actionLabel ? 6000 : 4200);
+  if (actionLabel) el.querySelector('.toast-action').onclick = () => {
+    clearTimeout(timer); el.remove(); actionFn && actionFn();
+  };
 }
 function confetti(){
   const box = document.createElement('div'); box.className = 'confetti';
@@ -259,26 +400,33 @@ const fmtHours = min => {
 const subjectName = id => { const s = state.subjects.find(x=>x.id===id); return s ? s.name : null; };
 
 function taskCard(task, date, opts={}){
-  const done = taskDone(task, date);
-  const frac = taskFraction(task, date);
+  const done = opts.noCheck ? false : taskDone(task, date);
+  const frac = opts.noCheck ? 0 : taskFraction(task, date);
   let sub = '';
   if (task.targetMinutes){
-    const doneMin = minutesDone(date, task.key);
-    sub = `${doneMin} من ${task.targetMinutes} دقيقة · ${Math.round(Math.min(frac,9)*100)}%`;
+    const doneMin = opts.noCheck ? 0 : minutesDone(date, task.key);
+    sub = opts.noCheck ? `دراسة ${task.targetMinutes} دقيقة`
+      : `${doneMin} من ${task.targetMinutes} دقيقة · ${Math.round(Math.min(frac,9)*100)}%`;
     const sn = subjectName(task.subjectId);
     if (sn) sub += ` · مادة ${esc(sn)}`;
   }
   if (task.isDayOnly) sub += (sub?' ':'') + '<span class="badge">لهذا اليوم فقط</span>';
-  const progress = task.targetMinutes
+  const progress = task.targetMinutes && !opts.noCheck
     ? `<div class="task-progress"><i style="width:${Math.min(100,frac*100)}%"></i></div>` : '';
-  return `<div class="task ${done?'done':''} ${opts.next?'next':''}" data-key="${task.key}">
+  const context = opts.context || 'today';
+  const draggable = !task.isPrayer && !done;
+  return `<div class="task ${done?'done':''} ${opts.next?'next':''} ${task.isPrayer?'prayer':''}"
+      data-key="${task.key}" data-context="${context}">
+    ${draggable
+      ? `<button class="drag-handle" data-drag-handle aria-label="اسحب لتغيير المكان">${icon('grip')}</button>`
+      : `<span class="drag-spacer"></span>`}
     <div class="task-ico" style="background:${task.color}">${icon(task.icon)}</div>
-    <button class="task-main" data-act="open" data-key="${task.key}">
+    <button class="task-main" data-act="open" data-key="${task.key}" data-context="${context}">
       <div class="task-title">${esc(task.title)}${opts.next?'<span class="badge">التالي</span>':''}</div>
       ${sub?`<div class="task-sub">${sub}</div>`:''}${progress}
     </button>
-    ${opts.noCheck?'':`<button class="check" data-act="toggle" data-key="${task.key}" aria-label="إتمام">${icon('check')}</button>`}
-    <button class="dots-btn" data-act="menu" data-key="${task.key}" aria-label="خيارات">${icon('more')}</button>
+    ${opts.noCheck?'':`<button class="check" data-act="toggle" data-key="${task.key}" data-context="${context}" aria-label="إتمام">${icon('check')}</button>`}
+    <button class="dots-btn" data-act="menu" data-key="${task.key}" data-context="${context}" aria-label="خيارات">${icon('more')}</button>
   </div>`;
 }
 
@@ -303,7 +451,9 @@ function renderHome(){
   const tasks = tasksForDate(t);
   const pct = Math.round(dayPct(t));
   const doneCount = tasks.filter(x=>taskDone(x,t)).length;
-  const nextTask = tasks.find(x=>!taskDone(x,t));
+  const doneTasks = tasks.filter(x=>taskDone(x,t));
+  const openTasks = tasks.filter(x=>!taskDone(x,t));
+  const nextTask = openTasks[0] || null;
   const fl = flameState();
   const dateLabel = new Intl.DateTimeFormat('ar', {weekday:'long', day:'numeric', month:'long', year:'numeric'}).format(new Date());
   const C = 2*Math.PI*44;
@@ -315,23 +465,29 @@ function renderHome(){
   const flameSub = `مستوى ${fl.level+1} · ${LEVELS[fl.level]} · ${fl.progress}/4 أيام فوق 70%` +
     (fl.restUsed ? ' · استُعمل يوم الراحة' : ' · يوم الراحة متاح');
 
-  let slotsHtml = '';
-  for (const slot of SLOTS){
-    const inSlot = tasks.filter(x=>x.slot===slot.id);
-    if (!inSlot.length) continue;
-    const doneIn = inSlot.filter(x=>taskDone(x,t)).length;
-    slotsHtml += `<div class="slot-head">${icon(slot.icon)}${slot.label}<span class="count">${doneIn}/${inSlot.length}</span></div>`;
-    slotsHtml += inSlot.map(x=>taskCard(x,t,{next:nextTask && x.key===nextTask.key})).join('');
+  /* One list: checked tasks rise to the top in a folded group, the
+     not-yet-done tasks stay below in list order (prayers among them are
+     the time markers). */
+  let listHtml = '';
+  if (doneTasks.length){
+    listHtml += `<section class="completed-fold ${completedOpen?'open':''}">
+      <button id="completed-toggle">${icon('check')}المنجزة (${doneTasks.length})
+        <span class="chev">${icon('chevron-down')}</span></button>
+      ${completedOpen ? `<div class="completed-body">${
+        doneTasks.map(x=>taskCard(x,t)).join('')}</div>` : ''}
+    </section>`;
   }
-  if (!tasks.length) slotsHtml = `<div class="empty">${icon('list')}<br>لا مهام اليوم بعد.<br>أضف مهمة من الزر بالأعلى.</div>`;
+  if (!tasks.length)
+    listHtml += `<div class="empty">${icon('list')}<br>لا مهام اليوم بعد.<br>أضف مهمة من الزر بالأعلى.</div>`;
+  else if (!openTasks.length)
+    listHtml += `<div class="empty">${icon('sparkles')}<br>أكملت كل مهام اليوم، أحسنت 🎉</div>`;
+  listHtml += `<div class="task-list" id="today-list">${
+    openTasks.map(x=>taskCard(x,t,{next:nextTask && x.key===nextTask.key})).join('')}</div>`;
 
-  // default list
-  const defaults = state.habits.slice().sort((a,b)=>
-    SLOTS.findIndex(s=>s.id===a.slot)-SLOTS.findIndex(s=>s.id===b.slot) || a.sortOrder-b.sortOrder);
-  const defaultHtml = defaults.map(h=>taskCard(
-    {key:'h:'+h.id, habitId:h.id, title:h.title, icon:h.icon, color:h.color, slot:h.slot,
-     kind:h.kind, targetMinutes:h.targetMinutes, subjectId:h.subjectId, sortOrder:h.sortOrder,
-     isPrayer:h.kind==='prayer', isDayOnly:false}, t, {noCheck:true})).join('');
+  // default list, as it will stand tomorrow
+  const defaults = defaultTasks();
+  const defaultHtml = `<div class="task-list" id="default-list">${
+    defaults.map(h=>taskCard(h, t, {noCheck:true, context:'default'})).join('')}</div>`;
 
   // weekly evaluation Sat–Fri
   const dow = new Date().getDay();               // 0 Sun .. 6 Sat
@@ -383,7 +539,7 @@ function renderHome(){
     </section>
     <div class="section-head"><h2>مهام اليوم — ${pct}%</h2>
       <button class="btn btn-primary" id="add-today">${icon('plus')}مهمة لليوم فقط</button></div>
-    ${slotsHtml}
+    ${listHtml}
     <section class="collapse ${weekOpen?'open':''}">
       <button id="week-toggle">${icon('calendar')}تقييم الأسبوع<span class="chev">${icon('chevron-down')}</span></button>
       <div class="collapse-body">${weekHtml}</div>
@@ -391,7 +547,7 @@ function renderHome(){
     <section class="collapse ${defaultOpen?'open':''}">
       <button id="default-toggle">${icon('list')}القائمة الافتراضية<span class="chev">${icon('chevron-down')}</span></button>
       <div class="collapse-body">
-        <p class="hint">هذه مهامك الدائمة كل يوم. ما تضيفه من هنا يدخل القائمة الافتراضية مباشرة.</p>
+        <p class="hint">هذه مهامك الدائمة كل يوم. تعديلاتك هنا تبدأ من غدٍ، واليوم لا يتغيّر.</p>
         ${defaultHtml}
         <button class="btn btn-primary" id="add-default" style="width:100%;justify-content:center">${icon('plus')}مهمة افتراضية</button>
       </div>
@@ -415,6 +571,8 @@ function renderHome(){
   document.getElementById('flame-toggle').onclick = () => { flameOpen = !flameOpen; render(); };
   document.getElementById('week-toggle').onclick = () => { weekOpen = !weekOpen; render(); };
   document.getElementById('default-toggle').onclick = () => { defaultOpen = !defaultOpen; render(); };
+  const completedToggle = document.getElementById('completed-toggle');
+  if (completedToggle) completedToggle.onclick = () => { completedOpen = !completedOpen; render(); };
   document.getElementById('add-today').onclick = () => taskForm({scope:'today'});
   document.getElementById('add-default').onclick = () => taskForm({scope:'default'});
   document.getElementById('export-btn').onclick = exportBackup;
@@ -431,26 +589,33 @@ function bindNav(){
     window.scrollTo({top:0});
   });
 }
+function findTask(key, context, date){
+  if (context === 'default') return defaultTasks().find(x=>x.key===key) || null;
+  return tasksForDate(date).find(x=>x.key===key) || null;
+}
 function bindTaskButtons(date){
   $app.querySelectorAll('[data-act]').forEach(el=>{
     el.onclick = () => {
-      const task = tasksForDate(date).find(x=>x.key===el.dataset.key)
-        || (()=>{ const h = state.habits.find(x=>'h:'+x.id===el.dataset.key);
-          return h && {key:'h:'+h.id, habitId:h.id, title:h.title, icon:h.icon, color:h.color,
-            slot:h.slot, kind:h.kind, targetMinutes:h.targetMinutes, subjectId:h.subjectId,
-            isPrayer:h.kind==='prayer', isDayOnly:false}; })();
+      if (suppressClick) return;
+      const context = el.dataset.context || 'today';
+      const task = findTask(el.dataset.key, context, date);
       if (!task) return;
       if (el.dataset.act === 'toggle') toggleTask(task, date);
-      else if (el.dataset.act === 'menu') taskMenu(task, date);
+      else if (el.dataset.act === 'menu') taskMenu(task, date, context);
       else if (el.dataset.act === 'open'){
-        if (task.targetMinutes) timerSheet(task, date);
-        else taskMenu(task, date);
+        if (context === 'today' && task.targetMinutes) timerSheet(task, date);
+        else taskMenu(task, date, context);
       }
     };
   });
+  bindDrag(document.getElementById('today-list'), 'today', date);
+  bindDrag(document.getElementById('default-list'), 'default', date);
 }
 function toggleTask(task, date){
   const wasLit = dayPct(date) >= 70;
+  const willDone = !taskDone(task, date);
+  const cardEl = $app.querySelector(`.task[data-key="${task.key}"]`);
+  const fromRect = cardEl ? cardEl.getBoundingClientRect() : null;
   if (task.targetMinutes){
     state.progress[date] = state.progress[date] || {};
     state.progress[date][task.key] = taskDone(task,date) ? 0 : task.targetMinutes;
@@ -461,37 +626,223 @@ function toggleTask(task, date){
     else state.completions[date].push(task.key);
   }
   save(); render();
+  /* Checked tasks slide up into the folded completed group; unchecking
+     returns the task to its original place in the list. */
+  if (willDone && fromRect){
+    const head = document.getElementById('completed-toggle');
+    if (head){
+      const to = head.getBoundingClientRect();
+      const ghost = document.createElement('div');
+      ghost.className = 'task done fly-ghost';
+      ghost.innerHTML = `<div class="task-ico" style="background:${task.color}">${icon(task.icon)}</div>
+        <div class="task-main"><div class="task-title">${esc(task.title)}</div></div>`;
+      Object.assign(ghost.style, {left:fromRect.left+'px', top:fromRect.top+'px',
+        width:fromRect.width+'px', height:fromRect.height+'px'});
+      document.body.appendChild(ghost);
+      requestAnimationFrame(()=>{
+        ghost.style.transform = `translateY(${to.top - fromRect.top}px) scale(.96)`;
+        ghost.style.opacity = '0';
+      });
+      setTimeout(()=>ghost.remove(), 480);
+    }
+  } else if (!willDone){
+    const back = $app.querySelector(`#today-list .task[data-key="${task.key}"]`);
+    if (back){
+      back.classList.add('returned');
+      back.scrollIntoView({block:'center', behavior:'smooth'});
+    }
+  }
   if (!wasLit && dayPct(date) >= 70 && date === today()){
     confetti(); toast('اشتعلت الشعلة 🔥', 'بلغت 70% من مهام اليوم، واصل يا بطل');
   }
 }
 
+/* ---------- smooth dragging, TickTick-style ----------
+   Long-press a task (or grab its handle) and it lifts; the other tasks
+   shift to open its place, the page auto-scrolls at the edges, and it
+   drops exactly where it is released, above or below a prayer alike.
+   Prayers themselves never move: they are the time markers.
+   Dragging in today's list is for today only; dragging in the default
+   list changes the default from tomorrow. */
+let suppressClick = false;
+function applyDragOrder(task, context, date, order){
+  if (context === 'default'){
+    const h = state.habits.find(x=>x.id===task.habitId);
+    if (h){ tomorrowVersion(h).sortOrder = order; syncHabitTop(h); }
+  } else if (task.dayTaskId){
+    const t = state.dayTasks.find(x=>x.id===task.dayTaskId);
+    if (t) t.sortOrder = order;
+  } else {
+    state.dayOrder[date] = state.dayOrder[date] || {};
+    state.dayOrder[date][task.key] = order;
+  }
+}
+function bindDrag(container, context, date){
+  if (!container) return;
+  container.querySelectorAll('.task').forEach(card=>{
+    const key = card.dataset.key;
+    const task = findTask(key, context, date);
+    if (!task || task.isPrayer || (context==='today' && taskDone(task, date))) return;
+    let pressTimer = null, startX = 0, startY = 0;
+    card.addEventListener('pointerdown', e=>{
+      if (e.button != null && e.button !== 0) return;
+      if (e.target.closest('.check,.dots-btn')) return;
+      startX = e.clientX; startY = e.clientY;
+      if (e.target.closest('[data-drag-handle]')){
+        e.preventDefault();
+        startDrag(container, card, task, context, date, e);
+        return;
+      }
+      clearTimeout(pressTimer);
+      pressTimer = setTimeout(()=> startDrag(container, card, task, context, date, e), 380);
+    });
+    card.addEventListener('pointermove', e=>{
+      if (pressTimer && Math.hypot(e.clientX-startX, e.clientY-startY) > 12){
+        clearTimeout(pressTimer); pressTimer = null;
+      }
+    });
+    ['pointerup','pointercancel','pointerleave'].forEach(ev=>
+      card.addEventListener(ev, ()=>{ clearTimeout(pressTimer); pressTimer = null; }));
+    card.addEventListener('contextmenu', e=> e.preventDefault());
+  });
+}
+function startDrag(container, card, task, context, date, startEvent){
+  if (card.classList.contains('dragging')) return;
+  const rect = card.getBoundingClientRect();
+  const placeholder = document.createElement('div');
+  placeholder.className = 'drag-placeholder';
+  placeholder.style.height = rect.height + 'px';
+  card.after(placeholder);
+  card.classList.add('dragging');
+  Object.assign(card.style, {left:rect.left+'px', top:rect.top+'px', width:rect.width+'px'});
+  document.body.appendChild(card);
+  if (navigator.vibrate) navigator.vibrate(12);
+  let pointerY = startEvent.clientY;
+  const offsetY = startEvent.clientY - rect.top;
+  let raf = null, finished = false;
+
+  const siblings = () => [...container.querySelectorAll('.task')];
+  function flip(mutate){
+    const els = siblings();
+    const before = new Map(els.map(el=>[el, el.getBoundingClientRect().top]));
+    mutate();
+    for (const el of els){
+      const dy = before.get(el) - el.getBoundingClientRect().top;
+      if (!dy) continue;
+      el.style.transition = 'none';
+      el.style.transform = `translateY(${dy}px)`;
+      requestAnimationFrame(()=>{
+        el.style.transition = 'transform .22s cubic-bezier(.22,1,.36,1)';
+        el.style.transform = '';
+      });
+    }
+  }
+  function placePlaceholder(){
+    const els = siblings();
+    let target = null;
+    for (const el of els){
+      const r = el.getBoundingClientRect();
+      if (pointerY < r.top + r.height/2){ target = el; break; }
+    }
+    if (target === placeholder.nextElementSibling) return;
+    if (!target && placeholder === container.lastElementChild) return;
+    flip(()=>{ target ? container.insertBefore(placeholder, target)
+                       : container.appendChild(placeholder); });
+  }
+  function frame(){
+    if (finished) return;
+    card.style.top = (pointerY - offsetY) + 'px';
+    const edge = 96, bottomEdge = window.innerHeight - 120;
+    if (pointerY < edge) window.scrollBy(0, -Math.ceil((edge-pointerY)/6));
+    else if (pointerY > bottomEdge) window.scrollBy(0, Math.ceil((pointerY-bottomEdge)/6));
+    placePlaceholder();
+    raf = requestAnimationFrame(frame);
+  }
+  function onMove(e){ pointerY = e.clientY; e.preventDefault(); }
+  function finish(commit){
+    if (finished) return;
+    finished = true;
+    cancelAnimationFrame(raf);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    const prevEl = placeholder.previousElementSibling;
+    const nextEl = placeholder.nextElementSibling;
+    placeholder.replaceWith(card);
+    card.classList.remove('dragging');
+    card.removeAttribute('style');
+    suppressClick = true;
+    setTimeout(()=>{ suppressClick = false; }, 350);
+    if (commit){
+      const list = context === 'default' ? defaultTasks() : tasksForDate(date)
+        .filter(x=>!taskDone(x, date));
+      const byKey = k => list.find(x=>x.key===k);
+      const prev = prevEl && prevEl.dataset ? byKey(prevEl.dataset.key) : null;
+      const next = nextEl && nextEl.dataset ? byKey(nextEl.dataset.key) : null;
+      let order;
+      if (prev && next && next.sortOrder - prev.sortOrder < 0.01){
+        /* Orders have crowded together: re-space the whole visible list. */
+        const seq = [...container.querySelectorAll('.task')]
+          .map(el=>byKey(el.dataset.key)).filter(Boolean);
+        seq.forEach((t,i)=> applyDragOrder(t, context, date, i*10));
+        order = seq.findIndex(t=>t.key===task.key) * 10;
+      } else {
+        order = orderBetween(prev ? prev.sortOrder : null, next ? next.sortOrder : null);
+      }
+      applyDragOrder(task, context, date, order);
+      save();
+      if (navigator.vibrate) navigator.vibrate(8);
+    }
+    render();
+  }
+  const onUp = () => finish(true);
+  const onCancel = () => finish(false);
+  window.addEventListener('pointermove', onMove, {passive:false});
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onCancel);
+  raf = requestAnimationFrame(frame);
+}
+
 /* ---------- task form & menu ---------- */
-function taskForm({scope, existing=null}){
-  // scope: 'today' (home add = today only) | 'default' (default list add).
-  // No scope question is ever asked; where you add from decides.
+function taskForm({scope, existing=null, context=null}){
+  // scope: 'today' (home add = today only) | 'default' (default list add,
+  // effective tomorrow). No scope question is ever asked; where you add
+  // from decides. Editing follows the same rule: edit in the day = today
+  // only, edit in the default list = from tomorrow.
   const isEdit = !!existing;
+  const editContext = context || scope;
+  const openTasks = tasksForDate(today()).filter(x=>!taskDone(x, today()));
+  const nextPrayer = openTasks.find(x=>x.isPrayer);
   const draft = {
     title: existing?.title || '',
     icon: existing?.icon || 'star',
     color: existing?.color || COLORS[0],
-    slot: existing?.slot || 'fajr',
+    afterPrayer: nextPrayer ? nextPrayer.prayerId : 'isha',
     timed: !!existing?.targetMinutes,
     target: existing?.targetMinutes || 60,
     subjectId: existing?.subjectId || ''
   };
   const heading = isEdit ? 'تعديل المهمة'
     : scope === 'today' ? 'مهمة جديدة اليوم فقط' : 'مهمة جديدة في القائمة الافتراضية';
-  const hint = isEdit ? ''
+  const hint = isEdit
+    ? (editContext === 'default'
+        ? 'تعديلك هنا يبدأ من غدٍ، واليوم لا يتغيّر. لتغيير مكانها اسحبها في القائمة الافتراضية.'
+        : 'تعديلك هنا لليوم فقط، والقائمة الافتراضية لا تُمسّ. لتغيير مكانها اسحبها في قائمة اليوم.')
     : scope === 'today' ? 'تُضاف اليوم فقط، ولن تدخل قائمتك الافتراضية.'
-    : 'تُضاف مباشرة إلى قائمتك الافتراضية وتظهر كل يوم.';
+    : 'تُضاف إلى قائمتك الافتراضية وتبدأ من غدٍ، واليوم لا يتغيّر.';
+  const placement = isEdit ? '' : `
+    <div class="field"><label>تتحط بعد أي صلاة؟</label>
+      <div class="prayer-pick" id="f-after">
+        ${PRAYERS.map(pr=>`<button data-v="${pr.id}" class="${draft.afterPrayer===pr.id?'on':''}">${icon(pr.icon)}بعد ${pr.label}</button>`).join('')}
+        <button data-v="end" class="${draft.afterPrayer==='end'?'on':''}">${icon('list')}آخر القائمة</button>
+      </div>
+      <p class="hint" style="margin:6px 0 0">تتحط مباشرة بعدها، ومن بعد اسحبها بحرية لأي مكان.</p></div>`;
   openSheet(`
     <h3>${heading}</h3><p class="hint">${hint}</p>
     <div class="field"><label>اسم المهمة</label>
       <input id="f-title" value="${esc(draft.title)}" placeholder="مثال: مراجعة حزب"></div>
-    <div class="field"><label>القسم</label>
-      <select id="f-slot">${SLOTS.map(s=>`<option value="${s.id}" ${draft.slot===s.id?'selected':''}>${s.label}</option>`).join('')}</select></div>
-    <div class="field"><label>نوع المهمة</label>
+    ${placement}
+    ${existing?.isPrayer ? '' : `<div class="field"><label>نوع المهمة</label>
       <div class="seg" id="f-type">
         <button data-v="0" class="${draft.timed?'':'on'}">عادية</button>
         <button data-v="1" class="${draft.timed?'on':''}">دراسة بمؤقّت</button>
@@ -506,7 +857,7 @@ function taskForm({scope, existing=null}){
         </select>
         ${state.subjects.length?'':'<p class="hint" style="margin:6px 0 0">لا مواد بعد، أضف موادك من صفحة المواد الجامعية وستظهر هنا مباشرة.</p>'}
       </div>
-    </div>
+    </div>`}
     <div class="field"><label>الأيقونة</label>
       <div class="icon-grid" id="f-icons">${TASK_ICONS.map(n=>
         `<button class="icon-pick ${draft.icon===n?'on':''}" data-icon="${n}" aria-label="${n}">${icon(n)}</button>`).join('')}</div></div>
@@ -518,7 +869,11 @@ function taskForm({scope, existing=null}){
       <button class="btn btn-primary" id="f-save">${isEdit?'حفظ التعديل':'إضافة المهمة'}</button>
     </div>`);
   const q = s => $sheet.querySelector(s);
-  q('#f-type').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+  if (q('#f-after')) q('#f-after').querySelectorAll('button').forEach(b=>b.onclick=()=>{
+    draft.afterPrayer = b.dataset.v;
+    q('#f-after').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b));
+  });
+  if (q('#f-type')) q('#f-type').querySelectorAll('button').forEach(b=>b.onclick=()=>{
     draft.timed = b.dataset.v === '1';
     q('#f-type').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b));
     q('#f-timed').style.display = draft.timed ? 'block' : 'none';
@@ -536,91 +891,107 @@ function taskForm({scope, existing=null}){
     const title = q('#f-title').value.trim();
     if (!title){ toast('اكتب اسم المهمة أولًا'); return; }
     const data = {
-      title, icon:draft.icon, color:draft.color, slot:q('#f-slot').value,
-      targetMinutes: draft.timed ? Math.max(5, parseInt(q('#f-target').value)||60) : null,
-      subjectId: draft.timed ? (q('#f-subject').value || null) : null
+      title, icon:draft.icon, color:draft.color,
+      targetMinutes: existing?.isPrayer ? null
+        : draft.timed ? Math.max(5, parseInt(q('#f-target').value)||60) : null,
+      subjectId: !existing?.isPrayer && draft.timed ? (q('#f-subject').value || null) : null
     };
     if (isEdit){
       if (existing.dayTaskId){
         Object.assign(state.dayTasks.find(x=>x.id===existing.dayTaskId), data);
-      } else {
+        toast('حُفظ التعديل');
+      } else if (editContext === 'default'){
         const h = state.habits.find(x=>x.id===existing.habitId);
-        Object.assign(h, data);
-        if (h.kind === 'prayer'){ h.targetMinutes = null; h.subjectId = null; }
+        Object.assign(tomorrowVersion(h), data);
+        syncHabitTop(h);
+        toast('حُفظ التعديل', 'يبدأ من غدٍ، واليوم كما هو');
+      } else {
+        const t = today();
+        state.dayEdits[t] = state.dayEdits[t] || {};
+        state.dayEdits[t][existing.habitId] = data;
+        toast('حُفظ التعديل لليوم فقط', 'غدوة ترجع كما في القائمة الافتراضية');
       }
-      toast('حُفظ التعديل');
     } else if (scope === 'today'){
-      state.dayTasks.push({id:uid(), date:today(), sortOrder:Date.now()%100000, ...data});
+      const order = orderAfterPrayer(tasksForDate(today()), draft.afterPrayer);
+      state.dayTasks.push({id:uid(), date:today(), sortOrder:order,
+        slot:draft.afterPrayer, ...data});
       toast('أُضيفت لليوم فقط');
     } else {
-      state.habits.push({id:uid(), kind:'task', daysMask:127, createdDate:today(),
-        sortOrder:Date.now()%100000, ...data});
-      toast('أُضيفت إلى قائمتك الافتراضية');
+      const order = orderAfterPrayer(defaultTasks(), draft.afterPrayer);
+      state.habits.push(makeHabit({title:data.title, icon:data.icon, color:data.color,
+        slot:draft.afterPrayer === 'end' ? 'none' : draft.afterPrayer, kind:'task',
+        targetMinutes:data.targetMinutes, subjectId:data.subjectId,
+        sortOrder:order, from:defaultDate()}));
+      toast('أُضيفت إلى قائمتك الافتراضية', 'تبدأ من غدٍ، واليوم كما هو');
     }
     save(); closeSheet(); render();
   };
 }
 
-function taskMenu(task, date){
+function taskMenu(task, date, context='today'){
   const items = [];
-  if (task.targetMinutes) items.push(['timer','timer','فتح مؤقّت الدراسة']);
-  items.push(['edit','edit','تعديل المهمة']);
-  if (!task.isPrayer){
-    items.push(['move','move','نقل إلى قسم آخر']);
-    items.push(['up','arrow-up','تقديم في القسم']);
-    items.push(['down','arrow-down','تأخير في القسم']);
-    if (!taskDone(task,date)) items.push(['carry','tomorrow','نقلها إلى الغد']);
-  }
-  if (task.isDayOnly) items.push(['delete','trash','حذف هذه المهمة']);
-  else if (!task.isPrayer){
+  if (context === 'today' && task.targetMinutes)
+    items.push(['timer','timer','فتح مؤقّت الدراسة']);
+  items.push(['edit','edit', context === 'default' ? 'تعديل (يبدأ من غدٍ)'
+    : task.isDayOnly ? 'تعديل المهمة' : 'تعديل لليوم فقط']);
+  if (context === 'today' && !task.isPrayer && !taskDone(task, date))
+    items.push(['carry','tomorrow','نقلها إلى الغد']);
+  if (context === 'default' && !task.isPrayer)
+    items.push(['delete-default','trash','حذفها من القائمة الافتراضية']);
+  else if (context === 'today' && task.isDayOnly)
+    items.push(['delete','trash','حذف هذه المهمة']);
+  else if (context === 'today' && !task.isPrayer)
     items.push(['remove-today','x','إزالتها من اليوم فقط']);
-    items.push(['delete-default','trash','حذفها من القائمة الافتراضية نهائيًا']);
-  }
-  openSheet(`<h3>${esc(task.title)}</h3><p class="hint">${task.isPrayer?'صلاة ثابتة في قائمتك':task.isDayOnly?'مهمة لهذا اليوم فقط':'مهمة من قائمتك الافتراضية'}</p>
+  const hint = task.isPrayer ? 'صلاة ثابتة في قائمتك، علامة للوقت'
+    : context === 'default' ? 'مهمة من قائمتك الافتراضية، تعديلاتها تبدأ من غدٍ'
+    : task.isDayOnly ? 'مهمة لهذا اليوم فقط'
+    : 'مهمة من قائمتك الافتراضية، تغييرات اليوم لا تمسّها';
+  openSheet(`<h3>${esc(task.title)}</h3><p class="hint">${hint}</p>
     ${items.map(([act,ic,label])=>`<button class="menu-item ${act.startsWith('delete')?'danger':''}" data-menu="${act}">${icon(ic)}${label}</button>`).join('')}`);
   $sheet.querySelectorAll('[data-menu]').forEach(b=>b.onclick=()=>{
     const act = b.dataset.menu;
     if (act === 'timer'){ timerSheet(task, date); }
-    else if (act === 'edit'){ taskForm({scope: task.isDayOnly?'today':'default', existing:task}); }
-    else if (act === 'move'){ moveSheet(task, date); }
-    else if (act === 'up' || act === 'down'){ reorder(task, act==='up'?-1:1); closeSheet(); render(); }
-    else if (act === 'carry'){ carryToTomorrow(task, date); closeSheet(); render(); toast('نُقلت إلى الغد'); }
+    else if (act === 'edit'){
+      taskForm({scope: context, existing:task, context});
+    }
+    else if (act === 'carry'){
+      carryToTomorrow(task, date); closeSheet(); render();
+      toast('نُقلت إلى الغد', 'اليوم بلا بها، وغدوة تظهر في مكانها');
+    }
     else if (act === 'delete'){
+      const removedTask = state.dayTasks.find(x=>x.id===task.dayTaskId);
       state.dayTasks = state.dayTasks.filter(x=>x.id!==task.dayTaskId);
-      save(); closeSheet(); render(); toast('حُذفت المهمة');
+      save(); closeSheet(); render();
+      toast('حُذفت المهمة', null, 'تراجع', ()=>{
+        if (removedTask) state.dayTasks.push(removedTask);
+        save(); render();
+      });
     }
     else if (act === 'remove-today'){
       state.removed[date] = [...new Set([...(state.removed[date]||[]), task.habitId])];
-      save(); closeSheet(); render(); toast('أُزيلت من اليوم فقط');
+      save(); closeSheet(); render();
+      toast('أُزيلت من اليوم فقط', 'تبقى في قائمتك الافتراضية وترجع غدوة', 'تراجع', ()=>{
+        state.removed[date] = (state.removed[date]||[]).filter(id=>id!==task.habitId);
+        save(); render();
+      });
     }
     else if (act === 'delete-default'){
-      state.habits = state.habits.filter(x=>x.id!==task.habitId);
-      save(); closeSheet(); render(); toast('حُذفت من القائمة الافتراضية');
+      openSheet(`<h3>حذف «${esc(task.title)}» من القائمة الافتراضية؟</h3>
+        <p class="hint">تختفي من غدٍ فصاعدًا. اليوم تبقى كما هي، لأن تعديلات الافتراضية تبدأ من غدٍ.</p>
+        <div class="sheet-actions"><button class="btn btn-ghost" id="dd-cancel">إلغاء</button>
+        <button class="btn btn-danger" id="dd-yes">نعم، احذفها من غدٍ</button></div>`);
+      $sheet.querySelector('#dd-cancel').onclick = closeSheet;
+      $sheet.querySelector('#dd-yes').onclick = () => {
+        const h = state.habits.find(x=>x.id===task.habitId);
+        if (h) h.deletedFrom = defaultDate();
+        save(); closeSheet(); render();
+        toast('ستُحذف من القائمة الافتراضية من غدٍ', 'اليوم تبقى في قائمتك', 'تراجع', ()=>{
+          if (h) delete h.deletedFrom;
+          save(); render();
+        });
+      };
     }
   });
-}
-function moveSheet(task, date){
-  openSheet(`<h3>نقل «${esc(task.title)}»</h3><p class="hint">اختر القسم الجديد${task.isDayOnly?'':'، وسيبقى مكانها الجديد في قائمتك الافتراضية'}.</p>
-    ${SLOTS.map(s=>`<button class="menu-item" data-slot="${s.id}">${icon(s.icon)}${s.label}${task.slot===s.id?' ✓':''}</button>`).join('')}`);
-  $sheet.querySelectorAll('[data-slot]').forEach(b=>b.onclick=()=>{
-    if (task.dayTaskId) state.dayTasks.find(x=>x.id===task.dayTaskId).slot = b.dataset.slot;
-    else state.habits.find(x=>x.id===task.habitId).slot = b.dataset.slot;
-    save(); closeSheet(); render();
-  });
-}
-function reorder(task, dir){
-  const date = today();
-  const peers = tasksForDate(date).filter(x=>x.slot===task.slot && !x.isPrayer);
-  const i = peers.findIndex(x=>x.key===task.key);
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= peers.length) return;
-  const a = peers[i], b = peers[j];
-  const setOrder = (t,v)=>{ if (t.dayTaskId) state.dayTasks.find(x=>x.id===t.dayTaskId).sortOrder=v;
-    else state.habits.find(x=>x.id===t.habitId).sortOrder=v; };
-  const ao = a.sortOrder, bo = b.sortOrder;
-  setOrder(a, bo); setOrder(b, ao);
-  if (ao === bo) setOrder(a, bo + dir);
-  save();
 }
 function carryToTomorrow(task, date){
   const tomorrow = addDays(date,1);
@@ -633,12 +1004,15 @@ function carryToTomorrow(task, date){
       delete state.progress[date][task.key];
     }
   } else {
+    /* Gone today, and tomorrow it appears once, as the carried copy,
+       in the same place in the list. */
     state.removed[date] = [...new Set([...(state.removed[date]||[]), task.habitId])];
+    state.removed[tomorrow] = [...new Set([...(state.removed[tomorrow]||[]), task.habitId])];
     const remaining = task.targetMinutes
       ? Math.max(5, task.targetMinutes - minutesDone(date, task.key)) : null;
     state.dayTasks.push({id:uid(), date:tomorrow, title:task.title, icon:task.icon,
       color:task.color, slot:task.slot, targetMinutes:remaining,
-      subjectId:task.subjectId, sortOrder:Date.now()%100000});
+      subjectId:task.subjectId, sortOrder:task.sortOrder});
   }
   save();
 }
@@ -783,7 +1157,8 @@ function renderSubjectDetail(){
     $sheet.querySelector('#d-cancel').onclick = closeSheet;
     $sheet.querySelector('#d-yes').onclick = () => {
       state.subjects = state.subjects.filter(x=>x.id!==s.id);
-      state.habits.forEach(h=>{ if (h.subjectId===s.id) h.subjectId=null; });
+      state.habits.forEach(h=>{ if (h.subjectId===s.id) h.subjectId=null;
+        h.versions.forEach(v=>{ if (v.subjectId===s.id) v.subjectId=null; }); });
       state.dayTasks.forEach(t=>{ if (t.subjectId===s.id) t.subjectId=null; });
       save(); closeSheet(); view='subjects'; render(); toast('حُذفت المادة');
     };
@@ -993,8 +1368,8 @@ function importBackup(file){
   if (!file) return;
   file.text().then(text=>{
     const data = JSON.parse(text);
-    if (!data || data.version !== 1 || !Array.isArray(data.habits)) throw new Error('bad');
-    state = data; save(); view='home'; render();
+    if (!data || !Array.isArray(data.habits)) throw new Error('bad');
+    state = migrateState(data); save(); view='home'; render();
     toast('استُوردت النسخة الاحتياطية بنجاح');
   }).catch(()=>toast('الملف ليس نسخة احتياطية صالحة'));
 }
@@ -1006,5 +1381,5 @@ if ('serviceWorker' in navigator){
   window.addEventListener('load', ()=> navigator.serviceWorker.register('sw.js').catch(()=>{}));
 }
 /* hooks for automated testing */
-window.HT = { get state(){return state;}, tasksForDate, dayPct, dayRawPct, flameState,
-  today, render, creditMinutes };
+window.HT = { get state(){return state;}, tasksForDate, defaultTasks, dayPct, dayRawPct,
+  flameState, today, defaultDate, render, creditMinutes, migrateState };

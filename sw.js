@@ -1,5 +1,5 @@
 /* Habit Tracker PWA service worker: app-shell cache for offline use. */
-const CACHE = 'habit-tracker-v5';
+const CACHE = 'habit-tracker-v6';
 const SHELL = [
   './',
   './index.html',
