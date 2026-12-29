@@ -37,6 +37,8 @@ const P = {
   'check':'<path d="M4.5 12.5l5 5L19.5 7"/>',
   'plus':'<path d="M12 5v14M5 12h14"/>',
   'chevron-down':'<path d="M5 9.5l7 7 7-7"/>',
+  'chevron-right':'<path d="M9.5 5l7 7-7 7"/>',
+  'chevron-left':'<path d="M14.5 5l-7 7 7 7"/>',
   'more':'<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>',
   'play':'<path d="M7 4.5l13 7.5-13 7.5z"/>',
   'pause':'<path d="M7 4.5v15M17 4.5v15"/>',
@@ -312,20 +314,25 @@ function dayPct(date){
   return pct;
 }
 function finalizePastDays(){
-  let d = state.flameStart; const t = today(); let changed = false;
+  /* Recomputed from scratch every render: if ans goes back to a past day
+     and records what he actually did, the points bank and that day's draw
+     settle again from the corrected record, and the flame (computed from
+     dayPct) revives by itself. */
+  const t = today();
+  let bank = 0; const applied = {}; let d = state.flameStart;
   while (d < t){
-    if (!state.finalized[d]){
-      const raw = dayRawPct(d);
-      if (raw > 100) state.bank += raw - 100;
-      else if (raw < 70 && state.bank > 0){
-        const draw = Math.min(state.bank, 70 - raw);
-        state.bank -= draw; state.bankApplied[d] = draw;
-      }
-      state.finalized[d] = true; changed = true;
+    const raw = dayRawPct(d);
+    if (raw > 100) bank += raw - 100;
+    else if (raw < 70 && bank > 0){
+      const draw = Math.min(bank, 70 - raw);
+      bank -= draw; applied[d] = draw;
     }
+    state.finalized[d] = true;
     d = addDays(d,1);
   }
-  if (changed) save();
+  if (bank !== state.bank || JSON.stringify(applied) !== JSON.stringify(state.bankApplied)){
+    state.bank = bank; state.bankApplied = applied; save();
+  }
 }
 /* Flame: 70% day qualifies; 4 levels x 4 qualifying days; one rest day per
    level freezes it; a short break extinguishes but keeps the level (redo the
@@ -355,6 +362,8 @@ function flameState(){
 let view = 'home';           // home | subjects | subject
 let openSubjectId = null;
 let flameOpen = false, defaultOpen = false, weekOpen = false, completedOpen = false;
+let viewDate = null;   // null = today; a past date = browsing/recording that day
+const viewedDate = () => (viewDate && viewDate < today()) ? viewDate : today();
 let pillHidden = false;      // session-only hide for the timer pill
 const $app = document.getElementById('app');
 const $sheet = document.getElementById('sheet-root');
@@ -447,7 +456,9 @@ function bottomNav(){
 }
 
 function renderHome(){
-  const t = today();
+  const t = viewedDate();
+  const isToday = t === today();
+  const isYesterday = t === addDays(today(), -1);
   const tasks = tasksForDate(t);
   const pct = Math.round(dayPct(t));
   const doneCount = tasks.filter(x=>taskDone(x,t)).length;
@@ -455,9 +466,12 @@ function renderHome(){
   const openTasks = tasks.filter(x=>!taskDone(x,t));
   const nextTask = openTasks[0] || null;
   const fl = flameState();
-  const dateLabel = new Intl.DateTimeFormat('ar', {weekday:'long', day:'numeric', month:'long', year:'numeric'}).format(new Date());
+  const dateLabel = new Intl.DateTimeFormat('ar', {weekday:'long', day:'numeric', month:'long', year:'numeric'}).format(parseDate(t));
   const C = 2*Math.PI*44;
-  const heroMsg = pct >= 70 ? 'تجاوزت 70%، الشعلة مشتعلة 🔥 واصل!'
+  const heroMsg = !isToday
+    ? (pct >= 70 ? 'هذا اليوم فوق 70%، يُحسب في شعلتك 🔥'
+      : 'سجّل واش درت في هذا اليوم، والشعلة تتحسب من جديد')
+    : pct >= 70 ? 'تجاوزت 70%، الشعلة مشتعلة 🔥 واصل!'
     : pct >= 40 ? 'تقدم جميل، اقتربت من إشعال الشعلة'
     : pct > 0 ? 'بداية موفقة، خطوة بعد خطوة'
     : 'يوم جديد، ابدأ بأول مهمة';
@@ -478,11 +492,11 @@ function renderHome(){
     </section>`;
   }
   if (!tasks.length)
-    listHtml += `<div class="empty">${icon('list')}<br>لا مهام اليوم بعد.<br>أضف مهمة من الزر بالأعلى.</div>`;
+    listHtml += `<div class="empty">${icon('list')}<br>${isToday?'لا مهام اليوم بعد.<br>أضف مهمة من الزر بالأعلى.':'لا مهام مسجلة في هذا اليوم.'}</div>`;
   else if (!openTasks.length)
-    listHtml += `<div class="empty">${icon('sparkles')}<br>أكملت كل مهام اليوم، أحسنت 🎉</div>`;
+    listHtml += `<div class="empty">${icon('sparkles')}<br>${isToday?'أكملت كل مهام اليوم، أحسنت 🎉':'أكملت كل مهام هذا اليوم 🎉'}</div>`;
   listHtml += `<div class="task-list" id="today-list">${
-    openTasks.map(x=>taskCard(x,t,{next:nextTask && x.key===nextTask.key})).join('')}</div>`;
+    openTasks.map(x=>taskCard(x,t,{next:isToday && nextTask && x.key===nextTask.key})).join('')}</div>`;
 
   // default list, as it will stand tomorrow
   const defaults = defaultTasks();
@@ -491,6 +505,7 @@ function renderHome(){
 
   // weekly evaluation Sat–Fri
   const dow = new Date().getDay();               // 0 Sun .. 6 Sat
+  const realToday = today();
   const satOffset = (dow + 1) % 7;               // days since Saturday
   const weekStart = addDays(t, -satOffset);
   const dayNames = ['السبت','الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة'];
@@ -498,28 +513,36 @@ function renderHome(){
   let weekSum = 0;
   for (let i=0;i<7;i++){
     const d = addDays(weekStart,i);
-    const p = d > t ? 0 : Math.round(dayPct(d));
-    if (d <= t) weekSum += p;
-    weekHtml += `<div class="week-day"><b>${d>t?'—':p+'%'}</b>
+    const p = d > realToday ? 0 : Math.round(dayPct(d));
+    if (d <= realToday) weekSum += p;
+    weekHtml += `<button class="week-day ${d===t?'viewing':''}" ${d>realToday?'disabled':`data-goto-day="${d}"`} aria-label="افتح يوم ${dayNames[i]}"><b>${d>realToday?'—':p+'%'}</b>
       <div class="bar ${p>=70?'qual':''}" style="height:${Math.max(5,p)}%"><i style="height:100%"></i></div>
-      <span>${dayNames[i]}</span></div>`;
+      <span>${dayNames[i]}</span></button>`;
   }
   weekHtml += `</div><p class="hint" style="margin-top:10px">متوسط الأسبوع حتى الآن: <b>${Math.round(weekSum/(satOffset+1))}%</b> · اليوم فوق 70% يُشعل الشعلة.</p>`;
 
   $app.innerHTML = `
     <div class="topbar">
-      <div><h1>مهامي اليومية</h1><div class="date">اليوم — ${dateLabel}</div></div>
+      <div><h1>مهامي اليومية</h1><div class="date">${isToday?'اليوم':isYesterday?'البارحة':'يوم فات'} — ${dateLabel}</div></div>
       <button class="icon-btn" id="theme-btn" aria-label="الوضع الفاتح/الداكن">${icon(state.theme==='dark'?'sun-mode':'moon')}</button>
     </div>
+    <div class="day-nav">
+      <button class="day-nav-btn" id="day-prev" aria-label="اليوم الذي قبله">${icon('chevron-right')}اللي قبلو</button>
+      ${isToday
+        ? `<span class="day-nav-label">راك في اليوم</span>`
+        : `<button class="day-nav-today" id="day-today">ارجع لليوم</button>`}
+      <button class="day-nav-btn" id="day-next" ${isToday?'disabled':''} aria-label="اليوم الذي بعده">اللي بعدو${icon('chevron-left')}</button>
+    </div>
+    ${isToday?'':`<p class="hint past-hint">راك تشوف في ${isYesterday?'البارحة':'يوم فات'}. علّم واش درت فعلًا، ونسبة اليوم والشعلة يتحسبو من جديد وحدهم.</p>`}
     <section class="hero">
       <div class="ring-wrap">
         <svg width="104" height="104"><circle class="ring-bg" cx="52" cy="52" r="44"/>
         <circle class="ring-fg" cx="52" cy="52" r="44" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(100,pct)/100)}"/></svg>
-        <div class="ring-center"><b>${pct}%</b><span>إنجاز اليوم</span></div>
+        <div class="ring-center"><b>${pct}%</b><span>${isToday?'إنجاز اليوم':isYesterday?'إنجاز البارحة':'إنجاز هذا اليوم'}</span></div>
       </div>
       <div class="hero-info">
         <div class="msg">${heroMsg}</div>
-        <div class="sub">أنجزت ${doneCount} من ${tasks.length} مهام اليوم${nextTask?`<br>التالي: ${esc(nextTask.title)}`:''}</div>
+        <div class="sub">أنجزت ${doneCount} من ${tasks.length} مهام ${isToday?'اليوم':'هذا اليوم'}${isToday&&nextTask?`<br>التالي: ${esc(nextTask.title)}`:''}</div>
       </div>
     </section>
     <section class="flame-card">
@@ -537,8 +560,8 @@ function renderHome(){
           `<div class="level-chip ${i===fl.level?'current':i<fl.level?'done':''}">${l}</div>`).join('')}</div>
       </div>`:''}
     </section>
-    <div class="section-head"><h2>مهام اليوم — ${pct}%</h2>
-      <button class="btn btn-primary" id="add-today">${icon('plus')}مهمة لليوم فقط</button></div>
+    <div class="section-head"><h2>${isToday?'مهام اليوم':isYesterday?'مهام البارحة':'مهام هذا اليوم'} — ${pct}%</h2>
+      <button class="btn btn-primary" id="add-today">${icon('plus')}${isToday?'مهمة لليوم فقط':'مهمة لهذا اليوم'}</button></div>
     ${listHtml}
     <section class="collapse ${weekOpen?'open':''}">
       <button id="week-toggle">${icon('calendar')}تقييم الأسبوع<span class="chev">${icon('chevron-down')}</span></button>
@@ -573,7 +596,16 @@ function renderHome(){
   document.getElementById('default-toggle').onclick = () => { defaultOpen = !defaultOpen; render(); };
   const completedToggle = document.getElementById('completed-toggle');
   if (completedToggle) completedToggle.onclick = () => { completedOpen = !completedOpen; render(); };
-  document.getElementById('add-today').onclick = () => taskForm({scope:'today'});
+  document.getElementById('day-prev').onclick = () => { viewDate = addDays(t,-1); completedOpen = false; render(); window.scrollTo({top:0}); };
+  const dayNext = document.getElementById('day-next');
+  if (dayNext) dayNext.onclick = () => { const n = addDays(t,1); viewDate = n >= today() ? null : n; completedOpen = false; render(); window.scrollTo({top:0}); };
+  const dayToday = document.getElementById('day-today');
+  if (dayToday) dayToday.onclick = () => { viewDate = null; completedOpen = false; render(); window.scrollTo({top:0}); };
+  $app.querySelectorAll('[data-goto-day]').forEach(b=>b.onclick=()=>{
+    viewDate = b.dataset.gotoDay >= today() ? null : b.dataset.gotoDay;
+    completedOpen = false; render(); window.scrollTo({top:0});
+  });
+  document.getElementById('add-today').onclick = () => taskForm({scope:'today', date:t});
   document.getElementById('add-default').onclick = () => taskForm({scope:'default'});
   document.getElementById('export-btn').onclick = exportBackup;
   const fileInput = document.getElementById('import-file');
@@ -652,8 +684,10 @@ function toggleTask(task, date){
       back.scrollIntoView({block:'center', behavior:'smooth'});
     }
   }
-  if (!wasLit && dayPct(date) >= 70 && date === today()){
-    confetti(); toast('اشتعلت الشعلة 🔥', 'بلغت 70% من مهام اليوم، واصل يا بطل');
+  if (!wasLit && dayPct(date) >= 70){
+    confetti();
+    if (date === today()) toast('اشتعلت الشعلة 🔥', 'بلغت 70% من مهام اليوم، واصل يا بطل');
+    else toast('هذا اليوم ولى فوق 70% 🔥', 'تحسب في شعلتك من جديد');
   }
 }
 
@@ -804,14 +838,16 @@ function startDrag(container, card, task, context, date, startEvent){
 }
 
 /* ---------- task form & menu ---------- */
-function taskForm({scope, existing=null, context=null}){
+function taskForm({scope, existing=null, context=null, date=null}){
+  const dayDate = date || today();
+  const dayIsToday = dayDate === today();
   // scope: 'today' (home add = today only) | 'default' (default list add,
   // effective tomorrow). No scope question is ever asked; where you add
   // from decides. Editing follows the same rule: edit in the day = today
   // only, edit in the default list = from tomorrow.
   const isEdit = !!existing;
   const editContext = context || scope;
-  const openTasks = tasksForDate(today()).filter(x=>!taskDone(x, today()));
+  const openTasks = tasksForDate(dayDate).filter(x=>!taskDone(x, dayDate));
   const nextPrayer = openTasks.find(x=>x.isPrayer);
   const draft = {
     title: existing?.title || '',
@@ -823,12 +859,14 @@ function taskForm({scope, existing=null, context=null}){
     subjectId: existing?.subjectId || ''
   };
   const heading = isEdit ? 'تعديل المهمة'
-    : scope === 'today' ? 'مهمة جديدة اليوم فقط' : 'مهمة جديدة في القائمة الافتراضية';
+    : scope === 'today' ? (dayIsToday ? 'مهمة جديدة اليوم فقط' : 'مهمة جديدة لهذا اليوم فقط')
+    : 'مهمة جديدة في القائمة الافتراضية';
   const hint = isEdit
     ? (editContext === 'default'
         ? 'تعديلك هنا يبدأ من غدٍ، واليوم لا يتغيّر. لتغيير مكانها اسحبها في القائمة الافتراضية.'
-        : 'تعديلك هنا لليوم فقط، والقائمة الافتراضية لا تُمسّ. لتغيير مكانها اسحبها في قائمة اليوم.')
-    : scope === 'today' ? 'تُضاف اليوم فقط، ولن تدخل قائمتك الافتراضية.'
+        : dayIsToday ? 'تعديلك هنا لليوم فقط، والقائمة الافتراضية لا تُمسّ. لتغيير مكانها اسحبها في قائمة اليوم.'
+        : 'تعديلك هنا لهذا اليوم فقط، والقائمة الافتراضية لا تُمسّ.')
+    : scope === 'today' ? (dayIsToday ? 'تُضاف اليوم فقط، ولن تدخل قائمتك الافتراضية.' : 'تُضاف لهذا اليوم فقط، ولن تدخل قائمتك الافتراضية.')
     : 'تُضاف إلى قائمتك الافتراضية وتبدأ من غدٍ، واليوم لا يتغيّر.';
   const placement = isEdit ? '' : `
     <div class="field"><label>تتحط بعد أي صلاة؟</label>
@@ -906,16 +944,16 @@ function taskForm({scope, existing=null, context=null}){
         syncHabitTop(h);
         toast('حُفظ التعديل', 'يبدأ من غدٍ، واليوم كما هو');
       } else {
-        const t = today();
-        state.dayEdits[t] = state.dayEdits[t] || {};
-        state.dayEdits[t][existing.habitId] = data;
-        toast('حُفظ التعديل لليوم فقط', 'غدوة ترجع كما في القائمة الافتراضية');
+        state.dayEdits[dayDate] = state.dayEdits[dayDate] || {};
+        state.dayEdits[dayDate][existing.habitId] = data;
+        toast(dayIsToday ? 'حُفظ التعديل لليوم فقط' : 'حُفظ التعديل لهذا اليوم فقط',
+          dayIsToday ? 'غدوة ترجع كما في القائمة الافتراضية' : 'القائمة الافتراضية ما تمسّتش');
       }
     } else if (scope === 'today'){
-      const order = orderAfterPrayer(tasksForDate(today()), draft.afterPrayer);
-      state.dayTasks.push({id:uid(), date:today(), sortOrder:order,
+      const order = orderAfterPrayer(tasksForDate(dayDate), draft.afterPrayer);
+      state.dayTasks.push({id:uid(), date:dayDate, sortOrder:order,
         slot:draft.afterPrayer, ...data});
-      toast('أُضيفت لليوم فقط');
+      toast(dayIsToday ? 'أُضيفت لليوم فقط' : 'أُضيفت لهذا اليوم فقط');
     } else {
       const order = orderAfterPrayer(defaultTasks(), draft.afterPrayer);
       state.habits.push(makeHabit({title:data.title, icon:data.icon, color:data.color,
@@ -933,15 +971,15 @@ function taskMenu(task, date, context='today'){
   if (context === 'today' && task.targetMinutes)
     items.push(['timer','timer','فتح مؤقّت الدراسة']);
   items.push(['edit','edit', context === 'default' ? 'تعديل (يبدأ من غدٍ)'
-    : task.isDayOnly ? 'تعديل المهمة' : 'تعديل لليوم فقط']);
-  if (context === 'today' && !task.isPrayer && !taskDone(task, date))
+    : task.isDayOnly ? 'تعديل المهمة' : date === today() ? 'تعديل لليوم فقط' : 'تعديل لهذا اليوم فقط']);
+  if (context === 'today' && date === today() && !task.isPrayer && !taskDone(task, date))
     items.push(['carry','tomorrow','نقلها إلى الغد']);
   if (context === 'default' && !task.isPrayer)
     items.push(['delete-default','trash','حذفها من القائمة الافتراضية']);
   else if (context === 'today' && task.isDayOnly)
     items.push(['delete','trash','حذف هذه المهمة']);
-  else if (context === 'today' && !task.isPrayer)
-    items.push(['remove-today','x','إزالتها من اليوم فقط']);
+    else if (context === 'today' && !task.isPrayer)
+    items.push(['remove-today','x', date === today() ? 'إزالتها من اليوم فقط' : 'إزالتها من هذا اليوم فقط']);
   const hint = task.isPrayer ? 'صلاة ثابتة في قائمتك، علامة للوقت'
     : context === 'default' ? 'مهمة من قائمتك الافتراضية، تعديلاتها تبدأ من غدٍ'
     : task.isDayOnly ? 'مهمة لهذا اليوم فقط'
@@ -952,7 +990,7 @@ function taskMenu(task, date, context='today'){
     const act = b.dataset.menu;
     if (act === 'timer'){ timerSheet(task, date); }
     else if (act === 'edit'){
-      taskForm({scope: context, existing:task, context});
+      taskForm({scope: context, existing:task, context, date});
     }
     else if (act === 'carry'){
       carryToTomorrow(task, date); closeSheet(); render();
@@ -970,7 +1008,8 @@ function taskMenu(task, date, context='today'){
     else if (act === 'remove-today'){
       state.removed[date] = [...new Set([...(state.removed[date]||[]), task.habitId])];
       save(); closeSheet(); render();
-      toast('أُزيلت من اليوم فقط', 'تبقى في قائمتك الافتراضية وترجع غدوة', 'تراجع', ()=>{
+      toast(date === today() ? 'أُزيلت من اليوم فقط' : 'أُزيلت من هذا اليوم فقط',
+        date === today() ? 'تبقى في قائمتك الافتراضية وترجع غدوة' : 'تبقى في قائمتك الافتراضية', 'تراجع', ()=>{
         state.removed[date] = (state.removed[date]||[]).filter(id=>id!==task.habitId);
         save(); render();
       });
@@ -1320,7 +1359,7 @@ function timerSheet(task, date){
   const frac = mine ? 1 - timerRemainingMs()/(phaseMin*60000) : 0;
   openSheet(`
     <h3>${esc(task.title)}</h3>
-    <p class="hint">${doneMin} من ${task.targetMinutes} دقيقة اليوم (${Math.round(doneMin/task.targetMinutes*100)}%)
+    <p class="hint">${doneMin} من ${task.targetMinutes} دقيقة ${date===today()?'اليوم':'في هذا اليوم'} (${Math.round(doneMin/task.targetMinutes*100)}%)
       ${subjectName(task.subjectId)?`· مادة ${esc(subjectName(task.subjectId))}`:''}<br>
       الإيقاع: 50 دقيقة دراسة + 10 دقائق راحة محسوبة ضمن الساعة.</p>
     <div class="timer-ring-wrap">
@@ -1335,7 +1374,9 @@ function timerSheet(task, date){
       ${mine
         ? `<button class="btn btn-ghost" id="tm-stop">إنهاء وتسجيل</button>
            <button class="btn btn-primary" id="tm-pause">${tm.paused?'استئناف':'إيقاف مؤقت'}</button>`
-        : `<button class="btn btn-primary" id="tm-start">${icon('play')}ابدأ 50 دقيقة دراسة</button>`}
+        : date === today()
+          ? `<button class="btn btn-primary" id="tm-start">${icon('play')}ابدأ 50 دقيقة دراسة</button>`
+          : `<p class="hint" style="margin:0">يوم فات: زيد الدقائق اللي درستها يدويًا تحت.</p>`}
     </div>
     <div class="field" style="margin-top:16px"><label>إضافة وقت يدويًا (دقائق درستها دون المؤقّت)</label>
       <div class="settings-row">

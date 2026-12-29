@@ -189,3 +189,17 @@ html[data-theme="light"] .flame-orb{background:linear-gradient(145deg,#fef3c7,#f
 .prayer-pick button svg{width:17px;height:17px}
 .prayer-pick button.on{border-color:var(--green-2);color:var(--green-2);background:color-mix(in srgb,var(--green-2) 14%,transparent)}
 .toast-action{margin-inline-start:12px;background:rgba(255,255,255,.16);color:#fff;font-weight:800;padding:5px 14px;border-radius:99px;font-size:13.5px}
+
+/* day navigation: browse/record past days */
+.day-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px}
+.day-nav-btn{display:inline-flex;align-items:center;gap:4px;padding:8px 14px;border-radius:999px;border:1.5px solid var(--border);background:var(--card);color:var(--text);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+.day-nav-btn svg{width:16px;height:16px}
+.day-nav-btn:disabled{opacity:.35;cursor:default}
+.day-nav-btn:active:not(:disabled){transform:scale(.96)}
+.day-nav-label{color:var(--muted);font-size:13px;font-weight:600}
+.day-nav-today{padding:8px 18px;border-radius:999px;border:none;background:linear-gradient(135deg,var(--green-2),var(--blue));color:#fff;font:inherit;font-size:13.5px;font-weight:700;cursor:pointer;box-shadow:0 4px 14px rgba(16,185,129,.35)}
+.day-nav-today:active{transform:scale(.96)}
+.past-hint{color:var(--muted);font-size:13px;line-height:1.7;margin:-4px 2px 12px}
+button.week-day{background:none;border:none;font:inherit;color:inherit;cursor:pointer;padding:0;border-radius:10px}
+button.week-day:disabled{cursor:default;opacity:.55}
+button.week-day.viewing{outline:2px solid var(--green-2);outline-offset:2px}
