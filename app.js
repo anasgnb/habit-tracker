@@ -293,6 +293,18 @@ function orderAfterPrayer(list, prayerId){
   if (i < 0) return orderBetween(list.length ? list[list.length-1].sortOrder : null, null);
   return orderBetween(list[i].sortOrder, i+1 < list.length ? list[i+1].sortOrder : null);
 }
+/* Order for a future day's task: directly after the chosen prayer on
+   that day, behind any day-only tasks already scheduled there, so
+   tasks added one after another keep the order ans added them in. */
+function orderForFutureTask(date, prayerId){
+  const list = tasksForDate(date);
+  if (!prayerId || prayerId === 'end')
+    return orderBetween(list.length ? list[list.length-1].sortOrder : null, null);
+  let i = list.findIndex(t=>t.isPrayer && t.prayerId === prayerId);
+  if (i < 0) return orderBetween(list.length ? list[list.length-1].sortOrder : null, null);
+  while (i+1 < list.length && list[i+1].isDayOnly) i++;
+  return orderBetween(list[i].sortOrder, i+1 < list.length ? list[i+1].sortOrder : null);
+}
 const minutesDone = (date,key) => (state.progress[date] && state.progress[date][key]) || 0;
 function taskFraction(task, date){
   if (task.targetMinutes) return minutesDone(date, task.key) / task.targetMinutes;
@@ -561,7 +573,10 @@ function renderHome(){
       </div>`:''}
     </section>
     <div class="section-head"><h2>${isToday?'مهام اليوم':isYesterday?'مهام البارحة':'مهام هذا اليوم'} — ${pct}%</h2>
-      <button class="btn btn-primary" id="add-today">${icon('plus')}${isToday?'مهمة لليوم فقط':'مهمة لهذا اليوم'}</button></div>
+      <div class="add-btns">
+        ${isToday?`<button class="btn btn-ghost" id="add-future">${icon('calendar')}ليوم آخر</button>`:''}
+        <button class="btn btn-primary" id="add-today">${icon('plus')}${isToday?'مهمة لليوم فقط':'مهمة لهذا اليوم'}</button>
+      </div></div>
     ${listHtml}
     <section class="collapse ${weekOpen?'open':''}">
       <button id="week-toggle">${icon('calendar')}تقييم الأسبوع<span class="chev">${icon('chevron-down')}</span></button>
@@ -606,6 +621,8 @@ function renderHome(){
     completedOpen = false; render(); window.scrollTo({top:0});
   });
   document.getElementById('add-today').onclick = () => taskForm({scope:'today', date:t});
+  const addFuture = document.getElementById('add-future');
+  if (addFuture) addFuture.onclick = () => taskForm({scope:'future'});
   document.getElementById('add-default').onclick = () => taskForm({scope:'default'});
   document.getElementById('export-btn').onclick = exportBackup;
   const fileInput = document.getElementById('import-file');
@@ -842,9 +859,11 @@ function taskForm({scope, existing=null, context=null, date=null}){
   const dayDate = date || today();
   const dayIsToday = dayDate === today();
   // scope: 'today' (home add = today only) | 'default' (default list add,
-  // effective tomorrow). No scope question is ever asked; where you add
-  // from decides. Editing follows the same rule: edit in the day = today
-  // only, edit in the default list = from tomorrow.
+  // effective tomorrow) | 'future' (a task for a chosen future day only:
+  // ans picks the date and after which prayer; it does not appear before
+  // its day, never enters the default list, and on its day it behaves
+  // like any day-only task). Editing follows the same rule: edit in the
+  // day = today only, edit in the default list = from tomorrow.
   const isEdit = !!existing;
   const editContext = context || scope;
   const openTasks = tasksForDate(dayDate).filter(x=>!taskDone(x, dayDate));
@@ -853,12 +872,13 @@ function taskForm({scope, existing=null, context=null, date=null}){
     title: existing?.title || '',
     icon: existing?.icon || 'star',
     color: existing?.color || COLORS[0],
-    afterPrayer: nextPrayer ? nextPrayer.prayerId : 'isha',
+    afterPrayer: scope === 'future' ? 'fajr' : nextPrayer ? nextPrayer.prayerId : 'isha',
     timed: !!existing?.targetMinutes,
     target: existing?.targetMinutes || 60,
     subjectId: existing?.subjectId || ''
   };
   const heading = isEdit ? 'تعديل المهمة'
+    : scope === 'future' ? 'مهمة ليوم آخر'
     : scope === 'today' ? (dayIsToday ? 'مهمة جديدة اليوم فقط' : 'مهمة جديدة لهذا اليوم فقط')
     : 'مهمة جديدة في القائمة الافتراضية';
   const hint = isEdit
@@ -866,8 +886,13 @@ function taskForm({scope, existing=null, context=null, date=null}){
         ? 'تعديلك هنا يبدأ من غدٍ، واليوم لا يتغيّر. لتغيير مكانها اسحبها في القائمة الافتراضية.'
         : dayIsToday ? 'تعديلك هنا لليوم فقط، والقائمة الافتراضية لا تُمسّ. لتغيير مكانها اسحبها في قائمة اليوم.'
         : 'تعديلك هنا لهذا اليوم فقط، والقائمة الافتراضية لا تُمسّ.')
+    : scope === 'future' ? 'اختر اليوم اللي تخصّها. ما تظهرش قبل يومها، وما تنقّصش نسبة اليوم، وما تدخلش قائمتك الافتراضية. في يومها تلقاها في قائمتك وتتعامل معها عادي.'
     : scope === 'today' ? (dayIsToday ? 'تُضاف اليوم فقط، ولن تدخل قائمتك الافتراضية.' : 'تُضاف لهذا اليوم فقط، ولن تدخل قائمتك الافتراضية.')
     : 'تُضاف إلى قائمتك الافتراضية وتبدأ من غدٍ، واليوم لا يتغيّر.';
+  const tomorrow = addDays(today(), 1);
+  const dateField = scope === 'future' && !isEdit ? `
+    <div class="field"><label>في أي يوم؟</label>
+      <input id="f-date" type="date" value="${tomorrow}" min="${tomorrow}"></div>` : '';
   const placement = isEdit ? '' : `
     <div class="field"><label>تتحط بعد أي صلاة؟</label>
       <div class="prayer-pick" id="f-after">
@@ -879,6 +904,7 @@ function taskForm({scope, existing=null, context=null, date=null}){
     <h3>${heading}</h3><p class="hint">${hint}</p>
     <div class="field"><label>اسم المهمة</label>
       <input id="f-title" value="${esc(draft.title)}" placeholder="مثال: مراجعة حزب"></div>
+    ${dateField}
     ${placement}
     ${existing?.isPrayer ? '' : `<div class="field"><label>نوع المهمة</label>
       <div class="seg" id="f-type">
@@ -949,6 +975,18 @@ function taskForm({scope, existing=null, context=null, date=null}){
         toast(dayIsToday ? 'حُفظ التعديل لليوم فقط' : 'حُفظ التعديل لهذا اليوم فقط',
           dayIsToday ? 'غدوة ترجع كما في القائمة الافتراضية' : 'القائمة الافتراضية ما تمسّتش');
       }
+    } else if (scope === 'future'){
+      const chosen = q('#f-date').value;
+      if (!chosen || chosen <= today()){ toast('اختر يومًا قادمًا من التقويم'); return; }
+      const order = orderForFutureTask(chosen, draft.afterPrayer);
+      state.dayTasks.push({id:uid(), date:chosen, sortOrder:order,
+        slot:draft.afterPrayer, ...data});
+      const dayLabel = new Intl.DateTimeFormat('ar',
+        {weekday:'long', day:'numeric', month:'long'}).format(parseDate(chosen));
+      const prayer = PRAYERS.find(p=>p.id===draft.afterPrayer);
+      toast(`أُضيفت ليوم ${dayLabel}`,
+        prayer ? `تظهر في يومها بعد صلاة ${prayer.label}، واليوم ما تتغيّرش نسبتك`
+               : 'تظهر في يومها في آخر القائمة، واليوم ما تتغيّرش نسبتك');
     } else if (scope === 'today'){
       const order = orderAfterPrayer(tasksForDate(dayDate), draft.afterPrayer);
       state.dayTasks.push({id:uid(), date:dayDate, sortOrder:order,
