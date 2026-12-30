@@ -371,28 +371,114 @@ function finalizePastDays(){
     state.bank = bank; state.bankApplied = applied; save();
   }
 }
-/* Flame: 70% day qualifies; 4 levels x 4 qualifying days; one rest day per
-   level freezes it; a short break extinguishes but keeps the level (redo the
-   level's 4 days); a full week with no qualifying day drops one level only. */
+/* Flame: 70% day qualifies; 4 levels x 7 qualifying days each (milestones
+   7/14/21/28); one rest day per level freezes it ice-blue until 70% is
+   reached; a short break extinguishes it but keeps the level (redo the
+   level's 7 days); a full week with no qualifying day drops one level
+   only, never back to the first. Recomputed from dayPct every render, so
+   recording a past day revives the flame by itself and stored data needs
+   no migration. */
+const FLAME_DAYS_PER_LEVEL = 7;
 function flameState(){
   let level = 0, progress = 0, restUsed = false, broken = false, missStreak = 0;
+  let streak = 0;
+  const days = {};               // date -> 'qual' | 'rest' | 'miss' | 'today'
   let d = state.flameStart; const t = today();
   while (d <= t){
     const qualifies = dayPct(d) >= 70;
     if (qualifies){
-      missStreak = 0; broken = false; progress++;
-      if (progress >= 4){ if (level < 3) level++; progress = 0; restUsed = false; }
-    } else if (d < t){
-      if (!restUsed){ restUsed = true; }
-      else {
-        missStreak++;
-        if (missStreak >= 7){ level = Math.max(0, level-1); progress = 0; restUsed = false; broken = false; missStreak = 0; }
-        else { broken = true; progress = 0; }
+      days[d] = 'qual';
+      missStreak = 0; broken = false; streak++; progress++;
+      if (progress >= FLAME_DAYS_PER_LEVEL){
+        if (level < 3) level++;
+        progress = 0; restUsed = false;
       }
+    } else if (d < t){
+      if (!restUsed){
+        restUsed = true;
+        days[d] = streak > 0 ? 'rest' : 'miss';
+      } else {
+        days[d] = 'miss';
+        missStreak++;
+        if (missStreak >= 7){
+          level = Math.max(0, level-1); progress = 0;
+          restUsed = false; broken = false; missStreak = 0; streak = 0;
+        } else { broken = true; progress = 0; streak = 0; }
+      }
+    } else {
+      days[d] = 'today';
     }
     d = addDays(d,1);
   }
-  return {level, progress, restUsed, broken, litToday: dayPct(t) >= 70};
+  const litToday = dayPct(t) >= 70;
+  /* Frozen: a live streak, today not yet at 70%, and this level's rest
+     day still available to freeze it. Alive: rest already spent but the
+     streak still stands until a further missed day breaks it. */
+  const frozen = !litToday && !broken && streak > 0 && !restUsed;
+  const alive = !litToday && !broken && streak > 0 && restUsed;
+  return {level, progress, restUsed, broken, streak, days, litToday, frozen, alive};
+}
+
+/* The approved game-streak flame card (2026-12-30): slate-navy card, big
+   flat living flame, top counters, sliding day strip, large streak title,
+   rules button at the bottom. Nothing else in the app changes. */
+function flameCardHtml(fl){
+  const t = today();
+  const mode = fl.litToday || fl.alive ? 'lit' : fl.frozen ? 'frozen' : 'out';
+  const title = fl.streak === 1 ? '1 يوم مداومة'
+    : fl.streak === 2 ? 'يومان من المداومة'
+    : fl.streak > 2 ? `${fl.streak} أيام مداومة`
+    : fl.broken ? 'الشعلة منطفئة' : 'شعلة المداومة';
+  const sub = `مستوى ${fl.level+1} · ${LEVELS[fl.level]} · ${fl.progress}/${FLAME_DAYS_PER_LEVEL} أيام فوق 70%`
+    + (fl.frozen ? ' · مجمّدة اليوم، بلّغ 70% لتشعلها'
+      : fl.restUsed ? ' · استُعمل يوم الراحة' : ' · يوم الراحة متاح');
+  const sparks = mode === 'out' ? '' : Array.from({length:9}, (_,i)=>
+    `<i style="left:${18 + (i*8.5)%64}%;animation-delay:${(i*0.37).toFixed(2)}s;animation-duration:${(1.9 + (i%4)*0.45).toFixed(2)}s"></i>`).join('');
+  const shortDay = ['أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة','سبت'];
+  let strip = '';
+  for (let i = 13; i >= 0; i--){
+    const d = addDays(t, -i);
+    const st = fl.days[d] || 'before';
+    const isToday = d === t;
+    const mark = st === 'qual' ? icon('check')
+      : st === 'rest' || (isToday && fl.frozen) ? '<span class="gs-snow">❄</span>'
+      : '<span class="gs-dot"></span>';
+    strip += `<button class="gs-day ${st} ${isToday?'today':''}" data-goto-day="${d}"
+      aria-label="افتح يوم ${shortDay[parseDate(d).getDay()]} ${parseDate(d).getDate()}">
+      <span class="gs-day-name">${shortDay[parseDate(d).getDay()]}</span>
+      <span class="gs-day-mark">${mark}</span>
+      <span class="gs-day-num">${parseDate(d).getDate()}</span></button>`;
+  }
+  return `<section class="flame-card gs-card ${mode}">
+    <div class="gs-counters">
+      <span class="gs-chip gs-chip-streak">${icon('flame')}<b>${fl.streak}</b></span>
+      <span class="gs-chip">مستوى ${fl.level+1} · ${LEVELS[fl.level]}</span>
+      <span class="gs-chip gs-chip-rest ${fl.restUsed?'used':''}">${fl.restUsed?'يوم الراحة استُعمل':'يوم الراحة متاح'}</span>
+    </div>
+    <div class="gs-flame-wrap" aria-hidden="true">
+      <div class="gs-sparks">${sparks}</div>
+      <svg class="gs-flame" viewBox="0 0 200 260">
+        <path class="gs-f-outer" d="M100 6c13 42 50 72 62 116 12 44-4 92-38 114-28 18-66 10-84-20C22 186 30 146 52 116c10-14 22-26 28-44 4 20 12 32 24 40-6-36-8-70-4-106z"/>
+        <path class="gs-f-mid" d="M100 78c9 28 34 46 42 76 8 32-4 66-28 82-20 13-46 7-59-14-13-21-7-49 8-70 7-10 15-18 19-30 3 13 8 21 17 26-4-24-3-46 1-70z"/>
+        <path class="gs-f-core" d="M100 146c6 17 21 27 26 45 5 20-3 41-18 51-12 8-28 4-36-9-8-13-4-30 5-43 4-6 9-11 12-18 2 8 5 13 10 16-2-14-2-28 1-42z"/>
+      </svg>
+    </div>
+    <div class="gs-title">${title}</div>
+    <div class="gs-sub">${sub}</div>
+    <div class="gs-segments" aria-hidden="true">${Array.from({length:FLAME_DAYS_PER_LEVEL},
+      (_,i)=>`<i class="${i<fl.progress?'on':''}"></i>`).join('')}</div>
+    <div class="gs-strip" id="gs-strip" dir="ltr">${strip}</div>
+    <button class="gs-rules-btn" id="flame-toggle" aria-expanded="${flameOpen}">قواعد الشعلة والمستويات${icon('chevron-down')}</button>
+    ${flameOpen?`<div class="flame-detail gs-detail">
+      اليوم الذي يبلغ <b>70%</b> فأكثر يُشعل الشعلة ويُحسب في مداومتك ومستواك.
+      كل مستوى يحتاج <b>7 أيام</b> مؤهِّلة، والمستويات الأربعة عند <b>7 و14 و21 و28</b> يومًا مؤهِّلًا.
+      لك <b>يوم راحة واحد</b> في كل مستوى تُجمَّد فيه الشعلة زرقاء حتى تبلغ 70%.
+      انقطاع قصير يطفئ الشعلة ويبقي مستواك، وتعيد إشعالها بإعادة أيام المستوى السبعة.
+      أسبوع كامل دون يوم فوق 70% ينزّلك مستوى واحدًا فقط، ولا ترجع للمستوى الأول.
+      <div class="levels-row">${LEVELS.map((l,i)=>
+        `<div class="level-chip ${i===fl.level?'current':i<fl.level?'done':''}">${l}</div>`).join('')}</div>
+    </div>`:''}
+  </section>`;
 }
 
 /* ---------- UI shell ---------- */
@@ -519,9 +605,6 @@ function renderHome(){
     : pct >= 40 ? 'تقدم جميل، اقتربت من إشعال الشعلة'
     : pct > 0 ? 'بداية موفقة، خطوة بعد خطوة'
     : 'يوم جديد، ابدأ بأول مهمة';
-  const flameTitle = fl.litToday ? 'الشعلة مشتعلة' : fl.broken ? 'الشعلة منطفئة، أعد إشعالها' : 'شعلة المداومة';
-  const flameSub = `مستوى ${fl.level+1} · ${LEVELS[fl.level]} · ${fl.progress}/4 أيام فوق 70%` +
-    (fl.restUsed ? ' · استُعمل يوم الراحة' : ' · يوم الراحة متاح');
 
   /* One list: checked tasks rise to the top in a folded group, the
      not-yet-done tasks stay below in list order (prayers among them are
@@ -605,21 +688,7 @@ function renderHome(){
           :`أنجزت ${doneCount} من ${tasks.length} مهام ${isToday?'اليوم':'هذا اليوم'}`}${isToday&&nextTask?`<br>التالي: ${esc(nextTask.title)}`:''}</div>
       </div>
     </section>
-    <section class="flame-card">
-      <button class="flame-head" id="flame-toggle">
-        <div class="flame-orb ${fl.litToday?'lit':''}">${icon('flame')}</div>
-        <div><div class="t">${flameTitle}</div><div class="s">${flameSub}</div></div>
-        <div class="level-dots">${[0,1,2,3].map(i=>`<i class="${i<fl.progress?'on':''}"></i>`).join('')}</div>
-      </button>
-      ${flameOpen?`<div class="flame-detail">
-        اليوم الذي يبلغ <b>70%</b> فأكثر يُشعل الشعلة ويُحسب في مستواك.
-        كل مستوى يحتاج <b>4 أيام</b> مؤهِّلة، ولك <b>يوم راحة واحد</b> في كل مستوى تُجمَّد فيه الشعلة.
-        انقطاع قصير يطفئ الشعلة ويبقي مستواك، وتعيد إشعالها بإعادة أيام المستوى الأربعة.
-        أسبوع كامل دون يوم فوق 70% ينزّلك مستوى واحدًا فقط.
-        <div class="levels-row">${LEVELS.map((l,i)=>
-          `<div class="level-chip ${i===fl.level?'current':i<fl.level?'done':''}">${l}</div>`).join('')}</div>
-      </div>`:''}
-    </section>
+    ${flameCardHtml(fl)}
     <div class="section-head"><h2>${isToday?'مهام اليوم':isYesterday?'مهام البارحة':isTomorrow?'مهام غدًا':isFuture?'مهام هذا اليوم القادم':'مهام هذا اليوم'}${isFuture?'':' — '+pct+'%'}</h2>
       <div class="add-btns">
         <button class="btn btn-primary" id="add-today">${icon('plus')}إضافة مهمة لهذا اليوم</button>
@@ -661,6 +730,8 @@ function renderHome(){
     state.theme = state.theme === 'dark' ? 'light' : 'dark'; save(); render();
   };
   document.getElementById('flame-toggle').onclick = () => { flameOpen = !flameOpen; render(); };
+  const gsStrip = document.getElementById('gs-strip');
+  if (gsStrip) gsStrip.scrollLeft = gsStrip.scrollWidth;
   document.getElementById('scheduled-toggle').onclick = () => { scheduledOpen = !scheduledOpen; render(); };
   $app.querySelectorAll('[data-sched-edit]').forEach(b=>b.onclick=()=>{
     editScheduledTask(b.dataset.schedEdit);
